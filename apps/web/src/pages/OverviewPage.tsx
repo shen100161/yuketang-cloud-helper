@@ -275,7 +275,9 @@ export function OverviewPage() {
             <div className="rounded-xl bg-[#F8FAFC] px-4 py-10 text-center text-xs leading-relaxed text-slate-500">
               当前没有正在进行的监测课堂。
               <br />
-              只要雨课堂账号有效且开启监测，老师开课后云端将在轮询周期内自动接入。
+              {runMode === 'local'
+                ? '只要雨课堂账号有效且已点击「开始本地监测」，老师开课后手机将自动接入。'
+                : '只要雨课堂账号有效且开启监测，老师开课后云端将在轮询周期内自动接入。'}
             </div>
           ) : (
             <div className="divide-y divide-slate-100">

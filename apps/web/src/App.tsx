@@ -84,7 +84,7 @@ export function App() {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </BrowserRouter>
-          <Toaster position="top-center" richColors closeButton />
+          <Toaster position="top-center" offset={12} mobileOffset={12} richColors closeButton />
         </AppProvider>
       </TooltipProvider>
     </MotionConfig>

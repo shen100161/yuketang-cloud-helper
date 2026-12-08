@@ -29,6 +29,12 @@ if (!gradle.includes('com.squareup.okhttp3:okhttp')) {
   fs.writeFileSync(appGradlePath, gradle, 'utf8');
 }
 
+// Bump versionCode / versionName cleanly
+gradle = fs.readFileSync(appGradlePath, 'utf8');
+gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 2');
+gradle = gradle.replace(/versionName\s+"[^"]+"/, 'versionName "2.1.1"');
+fs.writeFileSync(appGradlePath, gradle, 'utf8');
+
 // 3. Patch AndroidManifest.xml with permissions, cleartext, and Foreground Service
 const manifestPath = path.join(androidDir, 'app/src/main/AndroidManifest.xml');
 let manifest = fs.readFileSync(manifestPath, 'utf8');
