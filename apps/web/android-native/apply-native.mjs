@@ -29,10 +29,39 @@ if (!gradle.includes('com.squareup.okhttp3:okhttp')) {
   fs.writeFileSync(appGradlePath, gradle, 'utf8');
 }
 
-// Bump versionCode / versionName cleanly
+// Bump versionCode / versionName cleanly (supports auto-increment from CI)
+const versionCode = Number(process.env.APP_VERSION_CODE || 100);
+const versionName = (process.env.APP_VERSION_NAME || '2.1.2').replace(/"/g, '');
 gradle = fs.readFileSync(appGradlePath, 'utf8');
-gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 2');
-gradle = gradle.replace(/versionName\s+"[^"]+"/, 'versionName "2.1.1"');
+gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
+gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "${versionName}"`);
+
+if (!gradle.includes('ANDROID_KEYSTORE_FILE')) {
+  gradle += `
+
+android {
+    signingConfigs {
+        release {
+            def ksFile = System.getenv("ANDROID_KEYSTORE_FILE")
+            if (ksFile) {
+                storeFile file(ksFile)
+                storeType "PKCS12"
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv("ANDROID_KEYSTORE_FILE")) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}
+`;
+}
 fs.writeFileSync(appGradlePath, gradle, 'utf8');
 
 // 3. Patch AndroidManifest.xml with permissions, cleartext, and Foreground Service
