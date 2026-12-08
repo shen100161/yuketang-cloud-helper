@@ -1,0 +1,6 @@
+# 无域名 / 纯公网 IP 模式覆盖配置（直接暴露 8787 端口，免去 80/443 备案限制）
+# 用法: docker compose -f docker-compose.yml -f docker-compose.ip.yml up -d --build postgres redis app
+services:
+  app:
+    ports:
+      - "${PORT:-8787}:8787"
