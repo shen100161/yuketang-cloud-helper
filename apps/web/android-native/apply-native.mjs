@@ -30,7 +30,9 @@ if (!gradle.includes('com.squareup.okhttp3:okhttp')) {
 }
 
 // Bump versionCode / versionName cleanly (supports auto-increment from CI)
-const versionCode = Number(process.env.APP_VERSION_CODE || 100);
+const versionCode = process.env.APP_VERSION_CODE
+  ? Number(process.env.APP_VERSION_CODE)
+  : 100 + Number(process.env.GITHUB_RUN_NUMBER || 0);
 const versionName = (process.env.APP_VERSION_NAME || '2.1.2').replace(/"/g, '');
 gradle = fs.readFileSync(appGradlePath, 'utf8');
 gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);

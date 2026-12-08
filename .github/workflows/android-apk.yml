@@ -48,7 +48,6 @@ jobs:
       - name: Initialize & Sync Capacitor Android + Native OkHttp/Foreground Plugin
         working-directory: apps/web
         env:
-          APP_VERSION_CODE: ${{ 100 + github.run_number }}
           APP_VERSION_NAME: ${{ inputs.version_name || '2.1.2' }}
         run: |
           if [ ! -d android ]; then npx cap add android; fi
