@@ -1,0 +1,14 @@
+{
+  "name": "yuketang-cloud-helper",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev:server": "pnpm --filter @ykt/server dev",
+    "dev:web": "pnpm --filter @ykt/web dev",
+    "build": "pnpm --filter @ykt/shared build && pnpm --filter @ykt/server build && pnpm --filter @ykt/web build",
+    "typecheck": "pnpm --filter @ykt/shared typecheck && pnpm --filter @ykt/server typecheck && pnpm --filter @ykt/web typecheck",
+    "test": "pnpm --filter @ykt/server test"
+  },
+  "packageManager": "pnpm@11.25.0"
+}

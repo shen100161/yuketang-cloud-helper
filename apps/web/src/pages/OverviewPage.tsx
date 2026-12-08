@@ -1,0 +1,258 @@
+import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  ArrowRight,
+  Info,
+  Radio,
+  RefreshCw,
+  ShieldAlert,
+  Ticket,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { ActivityAreaChart, type ActivityPoint } from '@/components/ActivityChart';
+import { NumberTicker } from '@/components/magic/NumberTicker';
+import { PendingAnswerCard } from '@/components/PendingAnswerCard';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { FloatingPopover } from '@/components/ui/floating-popover';
+import { useAppContext } from '@/context/AppContext';
+import { formatBeijingTime } from '@/lib/utils';
+
+export function OverviewPage() {
+  const {
+    user,
+    publicInfo,
+    wsConnected,
+    membership,
+    activeLessons,
+    pendingAnswers,
+    recentEvents,
+    loadOverview,
+    refreshMe,
+  } = useAppContext();
+  const navigate = useNavigate();
+  const [refreshing, setRefreshing] = useState(false);
+
+  async function handleRefresh() {
+    setRefreshing(true);
+    try {
+      await Promise.all([loadOverview(), refreshMe()]);
+      toast.success('已同步最新云端状态');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '刷新失败');
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  // 将最近课堂事件按日期聚合供 Recharts 展示真实趋势
+  const chartData = useMemo<ActivityPoint[]>(() => {
+    const map = new Map<string, number>();
+    const today = new Date();
+    for (let i = 6; i >= 0; i -= 1) {
+      const d = new Date(today.getTime() - i * 24 * 3600 * 1000);
+      const label = `${d.getMonth() + 1}/${d.getDate()}`;
+      map.set(label, 0);
+    }
+    for (const ev of recentEvents) {
+      const d = new Date(ev.createdAt);
+      const label = `${d.getMonth() + 1}/${d.getDate()}`;
+      if (map.has(label)) {
+        map.set(label, (map.get(label) ?? 0) + 1);
+      }
+    }
+    return Array.from(map.entries()).map(([label, count]) => ({ label, count }));
+  }, [recentEvents]);
+
+  return (
+    <div className="space-y-6">
+      {/* 顶部标题与 Floating UI 诊断浮层 */}
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-[-0.03em] text-slate-900">云端总览</h1>
+          <p className="mt-1 text-xs text-slate-500">
+            {user?.email} · {membership?.active ? '托管监测运行正常' : '会员已到期，监测已暂停'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <FloatingPopover
+            trigger={
+              <Button variant="secondary" size="sm" type="button">
+                {wsConnected ? (
+                  <Wifi className="h-3.5 w-3.5 text-[#059669]" />
+                ) : (
+                  <WifiOff className="h-3.5 w-3.5 text-[#EA580C]" />
+                )}
+                {wsConnected ? '实时通道正常' : '重连中'}
+                <Info className="h-3.5 w-3.5 text-slate-400" />
+              </Button>
+            }
+          >
+            <div className="font-bold text-slate-900">连接与边界说明</div>
+            <p className="mt-1.5 leading-relaxed text-slate-600">
+              云端服务器独立保持雨课堂轮询与 WebSocket，不依赖手机常驻后台。若课堂开启 8
+              秒刷新动态二维码签到（50070），系统会立即高优推送提醒你前往官方端扫码。
+            </p>
+          </FloatingPopover>
+
+          <Button variant="secondary" size="sm" type="button" onClick={handleRefresh}>
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            刷新
+          </Button>
+        </div>
+      </header>
+
+      {publicInfo?.announcement && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-[#1D4ED8]">
+          <strong className="font-bold">全站公告：</strong>
+          {publicInfo.announcement}
+        </div>
+      )}
+
+      {/* 精简配额状态条（拒绝嵌套卡片与模板化渐变堆叠） */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-6">
+            <div>
+              <div className="text-xs font-medium text-slate-500">托管到期时间</div>
+              <div className="mt-1 text-base font-bold text-slate-900 tabular-nums">
+                {membership?.expiresAt ? formatBeijingTime(membership.expiresAt, true) : '未开通'}
+              </div>
+            </div>
+            <div className="h-8 w-px bg-slate-200 hidden sm:block" />
+            <div>
+              <div className="text-xs font-medium text-slate-500">雨课堂账号槽位</div>
+              <div className="mt-1 text-base font-bold text-slate-900 tabular-nums">
+                <NumberTicker value={membership?.usedYktAccounts ?? 0} /> /{' '}
+                {membership?.maxYktAccounts ?? 1}
+              </div>
+            </div>
+            <div className="h-8 w-px bg-slate-200 hidden sm:block" />
+            <div>
+              <div className="text-xs font-medium text-slate-500">活跃监测课堂</div>
+              <div className="mt-1 text-base font-bold text-[#2563EB] tabular-nums">
+                <NumberTicker value={activeLessons.length} /> /{' '}
+                {membership?.maxConcurrentLessons ?? 2}
+              </div>
+            </div>
+          </div>
+
+          <Button variant="primary" size="sm" onClick={() => navigate('/settings')}>
+            <Ticket className="h-3.5 w-3.5" />
+            卡密续期与扩容
+          </Button>
+        </div>
+      </section>
+
+      {/* 置顶：半自动待确认答题队列 */}
+      {pendingAnswers.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center gap-2 text-sm font-bold text-[#C2410C]">
+            <ShieldAlert className="h-4 w-4" />
+            待确认课堂题目（{pendingAnswers.length}）
+          </div>
+          <div className="space-y-4">
+            {pendingAnswers.map((item) => (
+              <PendingAnswerCard key={item.id} item={item} onDone={handleRefresh} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 两栏布局：活跃课堂 + 7日事件趋势图 */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-7">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <Radio className="h-4 w-4 text-[#059669]" />
+              正在上课的监测课堂
+            </h2>
+            <button
+              type="button"
+              onClick={() => navigate('/courses')}
+              className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-[#2563EB] hover:underline"
+            >
+              管理课程
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {activeLessons.length === 0 ? (
+            <div className="rounded-xl bg-[#F8FAFC] px-4 py-10 text-center text-xs leading-relaxed text-slate-500">
+              当前没有正在进行的监测课堂。
+              <br />
+              只要雨课堂账号有效且开启监测，老师开课后云端将在轮询周期内自动接入。
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {activeLessons.map((lesson) => (
+                <div
+                  key={`${lesson.yktAccountId}:${lesson.lessonId}`}
+                  className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-bold text-slate-900">
+                      {lesson.courseName}
+                    </div>
+                    <div className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                      {lesson.domain} · 课堂 #{lesson.lessonId}
+                    </div>
+                  </div>
+                  <Badge variant={lesson.connected ? 'success' : 'urgent'}>
+                    {lesson.connected ? '实时监听中' : '重连中'}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-5">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-bold text-slate-900">近 7 日课堂事件趋势</h2>
+            <span className="text-xs text-slate-400 tabular-nums">共 {recentEvents.length} 条</span>
+          </div>
+          <ActivityAreaChart data={chartData} />
+        </section>
+      </div>
+
+      {/* 最近课堂日志 */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-sm font-bold text-slate-900">最近动态</h2>
+          <button
+            type="button"
+            onClick={() => navigate('/messages')}
+            className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-[#2563EB] hover:underline"
+          >
+            全部消息与作业
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {recentEvents.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-400">暂无事件记录</div>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {recentEvents.slice(0, 8).map((ev) => (
+              <li key={ev.id} className="py-3 first:pt-0 last:pb-0">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-slate-800">
+                    {ev.courseName || '系统消息'}
+                  </span>
+                  <span className="text-slate-400 tabular-nums">
+                    {formatBeijingTime(ev.createdAt, true)}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">{ev.summary}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.env.local
+*.log
+.DS_Store
+data/
+apps/web/android/app/build/
+apps/web/android/.gradle/
+apps/web/android/local.properties
+coverage/
+storybook-static/
+test-results/
+playwright-report/
