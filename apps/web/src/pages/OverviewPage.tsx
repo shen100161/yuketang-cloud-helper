@@ -2,10 +2,14 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
+  BatteryCharging,
   Info,
+  Play,
   Radio,
   RefreshCw,
   ShieldAlert,
+  Sparkles,
+  Square,
   Ticket,
   Wifi,
   WifiOff,
@@ -19,9 +23,14 @@ import { Button } from '@/components/ui/button';
 import { FloatingPopover } from '@/components/ui/floating-popover';
 import { useAppContext } from '@/context/AppContext';
 import { formatBeijingTime } from '@/lib/utils';
+import { isAndroidNative, YktNative } from '@/local/native-bridge';
 
 export function OverviewPage() {
   const {
+    runMode,
+    localMonitoring,
+    toggleLocalMonitoring,
+    triggerLocalDemo,
     user,
     publicInfo,
     wsConnected,
@@ -71,9 +80,15 @@ export function OverviewPage() {
       {/* 顶部标题与 Floating UI 诊断浮层 */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-[-0.03em] text-slate-900">云端总览</h1>
+          <h1 className="text-2xl font-extrabold tracking-[-0.03em] text-slate-900">
+            {runMode === 'local' ? '手机本地工作台' : '云端总览'}
+          </h1>
           <p className="mt-1 text-xs text-slate-500">
-            {user?.email} · {membership?.active ? '托管监测运行正常' : '会员已到期，监测已暂停'}
+            {runMode === 'local'
+              ? localMonitoring
+                ? '本地前台保活监测运行中 · 无需云服务器'
+                : '纯手机本地独立运行 · 点击下方开启监测或演示'
+              : `${user?.email} · ${membership?.active ? '托管监测运行正常' : '会员已到期，监测已暂停'}`}
           </p>
         </div>
 
@@ -86,15 +101,22 @@ export function OverviewPage() {
                 ) : (
                   <WifiOff className="h-3.5 w-3.5 text-[#EA580C]" />
                 )}
-                {wsConnected ? '实时通道正常' : '重连中'}
+                {runMode === 'local'
+                  ? localMonitoring
+                    ? '本地监测中'
+                    : '未开启监测'
+                  : wsConnected
+                    ? '实时通道正常'
+                    : '重连中'}
                 <Info className="h-3.5 w-3.5 text-slate-400" />
               </Button>
             }
           >
-            <div className="font-bold text-slate-900">连接与边界说明</div>
+            <div className="font-bold text-slate-900">运行模式与边界说明</div>
             <p className="mt-1.5 leading-relaxed text-slate-600">
-              云端服务器独立保持雨课堂轮询与 WebSocket，不依赖手机常驻后台。若课堂开启 8
-              秒刷新动态二维码签到（50070），系统会立即高优推送提醒你前往官方端扫码。
+              {runMode === 'local'
+                ? '当前完全在手机本地直连雨课堂与 AI 服务，无需任何中转服务器。建议授予电池优化豁免防止国产手机杀后台。遇到 8 秒动态二维码签到（50070）会立即高优提醒前往官方端扫码。'
+                : '云端服务器独立保持雨课堂轮询与 WebSocket，不依赖手机常驻后台。若课堂开启 8 秒刷新动态二维码签到（50070），系统会立即高优推送提醒你前往官方端扫码。'}
             </p>
           </FloatingPopover>
 
@@ -112,40 +134,109 @@ export function OverviewPage() {
         </div>
       )}
 
-      {/* 精简配额状态条（拒绝嵌套卡片与模板化渐变堆叠） */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-6">
-            <div>
-              <div className="text-xs font-medium text-slate-500">托管到期时间</div>
-              <div className="mt-1 text-base font-bold text-slate-900 tabular-nums">
-                {membership?.expiresAt ? formatBeijingTime(membership.expiresAt, true) : '未开通'}
+      {/* 手机本地控制栏 vs 云端会员配额条 */}
+      {runMode === 'local' ? (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-6">
+              <div>
+                <div className="text-xs font-medium text-slate-500">本地状态</div>
+                <div className="mt-1 flex items-center gap-2">
+                  <Badge variant={localMonitoring ? 'success' : 'neutral'}>
+                    {localMonitoring ? '后台保活运行中' : '已暂停'}
+                  </Badge>
+                </div>
+              </div>
+              <div className="hidden h-8 w-px bg-slate-200 sm:block" />
+              <div>
+                <div className="text-xs font-medium text-slate-500">已绑雨课堂账号</div>
+                <div className="mt-1 text-base font-bold text-slate-900 tabular-nums">
+                  <NumberTicker value={membership?.usedYktAccounts ?? 0} /> 个
+                </div>
+              </div>
+              <div className="hidden h-8 w-px bg-slate-200 sm:block" />
+              <div>
+                <div className="text-xs font-medium text-slate-500">活跃监测课堂</div>
+                <div className="mt-1 text-base font-bold text-[#2563EB] tabular-nums">
+                  <NumberTicker value={activeLessons.length} /> 堂
+                </div>
               </div>
             </div>
-            <div className="h-8 w-px bg-slate-200 hidden sm:block" />
-            <div>
-              <div className="text-xs font-medium text-slate-500">雨课堂账号槽位</div>
-              <div className="mt-1 text-base font-bold text-slate-900 tabular-nums">
-                <NumberTicker value={membership?.usedYktAccounts ?? 0} /> /{' '}
-                {membership?.maxYktAccounts ?? 1}
-              </div>
-            </div>
-            <div className="h-8 w-px bg-slate-200 hidden sm:block" />
-            <div>
-              <div className="text-xs font-medium text-slate-500">活跃监测课堂</div>
-              <div className="mt-1 text-base font-bold text-[#2563EB] tabular-nums">
-                <NumberTicker value={activeLessons.length} /> /{' '}
-                {membership?.maxConcurrentLessons ?? 2}
-              </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant={localMonitoring ? 'destructive' : 'primary'}
+                size="md"
+                onClick={() => void toggleLocalMonitoring()}
+              >
+                {localMonitoring ? (
+                  <>
+                    <Square className="h-3.5 w-3.5" />
+                    停止监测
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5" />
+                    开始本地监测
+                  </>
+                )}
+              </Button>
+              <Button variant="secondary" size="md" onClick={triggerLocalDemo}>
+                <Sparkles className="h-3.5 w-3.5 text-[#EA580C]" />
+                模拟课堂演示
+              </Button>
+              {isAndroidNative() && (
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  onClick={() =>
+                    void YktNative.requestBatteryOptimizationExemption().catch(() =>
+                      toast.error('请在系统应用设置中手动关闭电池优化'),
+                    )
+                  }
+                >
+                  <BatteryCharging className="h-3.5 w-3.5" />
+                  后台电池白名单
+                </Button>
+              )}
             </div>
           </div>
+        </section>
+      ) : (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-6">
+              <div>
+                <div className="text-xs font-medium text-slate-500">托管到期时间</div>
+                <div className="mt-1 text-base font-bold text-slate-900 tabular-nums">
+                  {membership?.expiresAt ? formatBeijingTime(membership.expiresAt, true) : '未开通'}
+                </div>
+              </div>
+              <div className="h-8 w-px bg-slate-200 hidden sm:block" />
+              <div>
+                <div className="text-xs font-medium text-slate-500">雨课堂账号槽位</div>
+                <div className="mt-1 text-base font-bold text-slate-900 tabular-nums">
+                  <NumberTicker value={membership?.usedYktAccounts ?? 0} /> /{' '}
+                  {membership?.maxYktAccounts ?? 1}
+                </div>
+              </div>
+              <div className="h-8 w-px bg-slate-200 hidden sm:block" />
+              <div>
+                <div className="text-xs font-medium text-slate-500">活跃监测课堂</div>
+                <div className="mt-1 text-base font-bold text-[#2563EB] tabular-nums">
+                  <NumberTicker value={activeLessons.length} /> /{' '}
+                  {membership?.maxConcurrentLessons ?? 2}
+                </div>
+              </div>
+            </div>
 
-          <Button variant="primary" size="sm" onClick={() => navigate('/settings')}>
-            <Ticket className="h-3.5 w-3.5" />
-            卡密续期与扩容
-          </Button>
-        </div>
-      </section>
+            <Button variant="primary" size="sm" onClick={() => navigate('/settings')}>
+              <Ticket className="h-3.5 w-3.5" />
+              卡密续期与扩容
+            </Button>
+          </div>
+        </section>
+      )}
 
       {/* 置顶：半自动待确认答题队列 */}
       {pendingAnswers.length > 0 && (

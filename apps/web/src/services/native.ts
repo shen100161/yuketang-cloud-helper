@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { apiRequest } from '../api/client';
+import { isAndroidNative, YktNative } from '../local/native-bridge';
 
 export function isNativeApp(): boolean {
   return Capacitor.isNativePlatform();
@@ -43,9 +44,17 @@ export async function triggerLocalAlert(title: string, body: string, voiceEnable
 }
 
 export async function saveQrDataUrlToDevice(dataUrl: string): Promise<string> {
+  const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1]! : dataUrl;
+  const filename = `ykt_qr_${Date.now()}.png`;
+  if (isAndroidNative()) {
+    try {
+      await YktNative.saveImageToGallery({ base64, filename });
+      return '二维码已保存到系统相册（Pictures/YuketangHelper），请打开微信扫一扫从相册选取';
+    } catch {
+      // Fallback to app documents
+    }
+  }
   if (isNativeApp()) {
-    const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1]! : dataUrl;
-    const filename = `ykt_qr_${Date.now()}.png`;
     await Filesystem.writeFile({
       path: filename,
       data: base64,

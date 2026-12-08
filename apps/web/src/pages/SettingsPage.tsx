@@ -8,15 +8,17 @@ import {
   type CourseRule,
   type NotificationPrefs,
 } from '@ykt/shared';
-import { BellRing, Key, LogOut, Plus, Send, Ticket } from 'lucide-react';
+import { BatteryCharging, BellRing, Cloud, Key, LogOut, Plus, Send, Smartphone, Ticket } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiRequest } from '@/api/client';
 import { SortableAiKeyList, type AiKeyItem } from '@/components/SortableAiKeyList';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useAppContext } from '@/context/AppContext';
+import { isAndroidNative, YktNative } from '@/local/native-bridge';
 import { subscribeWebPush } from '@/services/native';
 
 const MODE_OPTIONS = [
@@ -34,7 +36,7 @@ const PROVIDER_OPTIONS = [
 ];
 
 export function SettingsPage() {
-  const { publicInfo, refreshMe, logout, setVoiceTtsEnabled } = useAppContext();
+  const { runMode, switchRunMode, publicInfo, refreshMe, logout, setVoiceTtsEnabled } = useAppContext();
   const navigate = useNavigate();
 
   const [rule, setRule] = useState<CourseRule>({ ...DEFAULT_COURSE_RULE });
@@ -220,39 +222,95 @@ export function SettingsPage() {
             自定义全自动/半自动策略、BYOK AI 密钥回退顺序与多通道锁屏提醒
           </p>
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          className="text-[#DC2626] hover:bg-red-50"
-          onClick={() => {
-            logout();
-            navigate('/login', { replace: true });
-          }}
-        >
-          <LogOut className="h-3.5 w-3.5" />
-          退出登录
-        </Button>
+        {runMode === 'cloud' && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="text-[#DC2626] hover:bg-red-50"
+            onClick={() => {
+              logout();
+              navigate('/login', { replace: true });
+            }}
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            退出登录
+          </Button>
+        )}
       </header>
 
-      {/* 1. 卡密兑换 */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5">
-        <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-          <Ticket className="h-4 w-4 text-[#2563EB]" />
-          卡密兑换（续期会员 / 扩展雨课堂账号槽位）
-        </h2>
-        <div className="mt-3.5 flex gap-2.5">
-          <input
-            type="text"
-            value={redeemCode}
-            onChange={(e) => setRedeemCode(e.target.value)}
-            placeholder="输入卡密，如 YKT-XXXX-XXXX-XXXX-XXXX"
-            className="h-10 flex-1 rounded-xl border border-slate-200 px-3.5 text-xs font-medium uppercase focus:border-[#2563EB] focus:outline-none"
-          />
-          <Button type="button" onClick={handleRedeem}>
-            立即兑换
-          </Button>
+      {/* 0. 运行模式与手机后台保活 */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              {runMode === 'local' ? (
+                <Smartphone className="h-4 w-4 text-[#2563EB]" />
+              ) : (
+                <Cloud className="h-4 w-4 text-[#2563EB]" />
+              )}
+              运行模式
+              <Badge variant="primary">
+                {runMode === 'local' ? '纯手机本地运行（免服务器）' : '云端服务器托管模式'}
+              </Badge>
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              {runMode === 'local'
+                ? '全部雨课堂监测、AI 推理和作业同步都在本机直接完成；小米/vivo/OPPO 建议允许自启动与后台高耗电。'
+                : '当前连接远程云端后端；如需无服务器单机运行，可随时切换回本机模式。'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {isAndroidNative() && runMode === 'local' && (
+              <Button
+                variant="subtle"
+                size="sm"
+                onClick={() =>
+                  void YktNative.requestBatteryOptimizationExemption().catch(() =>
+                    toast.error('请在系统设置中手动允许忽略电池优化'),
+                  )
+                }
+              >
+                <BatteryCharging className="h-3.5 w-3.5" />
+                申请电池优化豁免
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                const next = runMode === 'local' ? 'cloud' : 'local';
+                switchRunMode(next);
+                toast.success(next === 'local' ? '已切换至纯手机本地运行模式' : '已切换至云端服务器模式');
+                navigate(next === 'cloud' ? '/login' : '/');
+              }}
+            >
+              切换至{runMode === 'local' ? '云端模式' : '手机本地模式'}
+            </Button>
+          </div>
         </div>
       </section>
+
+      {/* 1. 卡密兑换（仅云端模式显示） */}
+      {runMode === 'cloud' && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5">
+          <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+            <Ticket className="h-4 w-4 text-[#2563EB]" />
+            卡密兑换（续期会员 / 扩展雨课堂账号槽位）
+          </h2>
+          <div className="mt-3.5 flex gap-2.5">
+            <input
+              type="text"
+              value={redeemCode}
+              onChange={(e) => setRedeemCode(e.target.value)}
+              placeholder="输入卡密，如 YKT-XXXX-XXXX-XXXX-XXXX"
+              className="h-10 flex-1 rounded-xl border border-slate-200 px-3.5 text-xs font-medium uppercase focus:border-[#2563EB] focus:outline-none"
+            />
+            <Button type="button" onClick={handleRedeem}>
+              立即兑换
+            </Button>
+          </div>
+        </section>
+      )}
 
       {/* 2. 通用答题规则 */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">

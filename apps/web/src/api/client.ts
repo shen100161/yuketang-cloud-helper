@@ -1,6 +1,23 @@
+import { Capacitor } from '@capacitor/core';
+import { handleLocalApiRequest } from '@/local/router';
+
+export type AppRunMode = 'local' | 'cloud';
+
 const BUILD_TIME_API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') || '';
 const SERVER_URL_STORAGE_KEY = 'ykt_custom_api_base';
+const RUN_MODE_STORAGE_KEY = 'ykt_run_mode';
+
+export function getRunMode(): AppRunMode {
+  const saved = localStorage.getItem(RUN_MODE_STORAGE_KEY);
+  if (saved === 'local' || saved === 'cloud') return saved;
+  // 安卓原生 APK 默认直接进入纯手机本地运行模式；网页端默认连接云端
+  return Capacitor.isNativePlatform() ? 'local' : 'cloud';
+}
+
+export function setRunMode(mode: AppRunMode): void {
+  localStorage.setItem(RUN_MODE_STORAGE_KEY, mode);
+}
 
 export function getApiBase(): string {
   const saved = (localStorage.getItem(SERVER_URL_STORAGE_KEY) || '').trim().replace(/\/+$/, '');
@@ -71,6 +88,10 @@ export async function apiRequest<T>(
   path: string,
   options: { method?: string; body?: unknown; skipAuth?: boolean } = {},
 ): Promise<T> {
+  if (getRunMode() === 'local') {
+    return handleLocalApiRequest<T>(path, options);
+  }
+
   const headers: Record<string, string> = {};
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';

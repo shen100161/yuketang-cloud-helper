@@ -1,6 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { apiRequest, clearAuthTokens, getAccessToken, getWsUrl, setAuthTokens } from '@/api/client';
+import {
+  apiRequest,
+  clearAuthTokens,
+  getAccessToken,
+  getRunMode,
+  getWsUrl,
+  setAuthTokens,
+  setRunMode,
+  type AppRunMode,
+} from '@/api/client';
+import { localMonitorEngine } from '@/local/local-engine';
+import { localStore } from '@/local/store';
 import { triggerLocalAlert } from '@/services/native';
 
 export interface UserProfile {
@@ -84,6 +95,11 @@ export interface HomeworkItem {
 
 interface AppContextValue {
   ready: boolean;
+  runMode: AppRunMode;
+  switchRunMode: (mode: AppRunMode) => void;
+  localMonitoring: boolean;
+  toggleLocalMonitoring: () => Promise<void>;
+  triggerLocalDemo: () => void;
   user: UserProfile | null;
   publicInfo: PublicSystemInfo | null;
   wsConnected: boolean;
@@ -105,6 +121,8 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [runMode, setRunModeState] = useState<AppRunMode>(() => getRunMode());
+  const [localMonitoring, setLocalMonitoring] = useState<boolean>(() => localMonitorEngine.isMonitoring());
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [publicInfo, setPublicInfo] = useState<PublicSystemInfo | null>(null);
@@ -128,7 +146,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loadOverview = useCallback(async () => {
-    if (!getAccessToken()) return;
+    if (getRunMode() === 'cloud' && !getAccessToken()) return;
     const data = await apiRequest<{
       membership: MembershipSummary | null;
       activeLessons: ActiveLessonSummary[];
@@ -142,7 +160,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loadHomeworks = useCallback(async () => {
-    if (!getAccessToken()) return;
+    if (getRunMode() === 'cloud' && !getAccessToken()) return;
     const data = await apiRequest<{ homeworks: HomeworkItem[] }>('/api/homeworks');
     setHomeworks(data.homeworks);
   }, []);
@@ -210,6 +228,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let active = true;
     (async () => {
+      if (runMode === 'local') {
+        const localUser = await apiRequest<UserProfile>('/api/auth/me');
+        if (active) {
+          setUser(localUser);
+          setPublicInfo(null);
+          setReady(true);
+        }
+        return;
+      }
+
       try {
         const pub = await apiRequest<PublicSystemInfo>('/api/system/public', { skipAuth: true });
         if (active) setPublicInfo(pub);
@@ -224,15 +252,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           clearAuthTokens();
           if (active) setUser(null);
         }
+      } else if (active) {
+        setUser(null);
       }
       if (active) setReady(true);
     })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [runMode]);
 
   useEffect(() => {
+    if (runMode === 'local') {
+      disconnectWs();
+      setLocalMonitoring(localMonitorEngine.isMonitoring());
+      setWsConnected(localMonitorEngine.isMonitoring());
+      void loadOverview();
+      void loadHomeworks();
+      const unsub = localStore.subscribe(() => {
+        const running = localMonitorEngine.isMonitoring();
+        setLocalMonitoring(running);
+        setWsConnected(running);
+        void loadOverview();
+        void loadHomeworks();
+      });
+      return () => {
+        unsub();
+      };
+    }
+
     if (user) {
       connectWs();
       void loadOverview();
@@ -240,7 +288,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       disconnectWs();
     }
     return () => disconnectWs();
-  }, [user, connectWs, disconnectWs, loadOverview]);
+  }, [runMode, user, connectWs, disconnectWs, loadOverview, loadHomeworks]);
+
+  const switchRunMode = useCallback(
+    (nextMode: AppRunMode) => {
+      if (nextMode === runMode) return;
+      if (runMode === 'local' && localMonitorEngine.isMonitoring()) {
+        void localMonitorEngine.stopMonitoring();
+      }
+      disconnectWs();
+      setRunMode(nextMode);
+      setReady(false);
+      setRunModeState(nextMode);
+    },
+    [runMode, disconnectWs],
+  );
+
+  const toggleLocalMonitoring = useCallback(async () => {
+    if (localMonitorEngine.isMonitoring()) {
+      await localMonitorEngine.stopMonitoring();
+      toast.info('已停止手机本地课堂监测');
+    } else {
+      await localMonitorEngine.startMonitoring();
+      toast.success('已开启手机本地课堂监测');
+    }
+  }, []);
+
+  const triggerLocalDemo = useCallback(() => {
+    localMonitorEngine.triggerDemoLesson();
+    toast.success('已触发本地模拟课堂与半自动答题卡片');
+  }, []);
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await apiRequest<{
@@ -284,6 +361,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     <AppContext.Provider
       value={{
         ready,
+        runMode,
+        switchRunMode,
+        localMonitoring,
+        toggleLocalMonitoring,
+        triggerLocalDemo,
         user,
         publicInfo,
         wsConnected,

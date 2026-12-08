@@ -40,16 +40,12 @@ jobs:
         run: |
           pnpm --filter @ykt/shared build
           pnpm --filter @ykt/web build
-      - name: Initialize & Sync Capacitor Android
+      - name: Initialize & Sync Capacitor Android + Native OkHttp/Foreground Plugin
         working-directory: apps/web
         run: |
           if [ ! -d android ]; then npx cap add android; fi
           npx cap sync android
-          # 允许局域网 http://192.168.x.x:8787 与云端 https:// 同时可用
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q 'usesCleartextTraffic' "$MANIFEST"; then
-            sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
-          fi
+          node android-native/apply-native.mjs
       - name: Build Debug APK
         working-directory: apps/web/android
         run: ./gradlew assembleDebug
