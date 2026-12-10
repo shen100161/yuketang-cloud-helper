@@ -8,9 +8,9 @@ import {
   type CourseRule,
   type NotificationPrefs,
 } from '@ykt/shared';
-import { BatteryCharging, BellRing, Cloud, Key, LogOut, Plus, Send, Smartphone, Ticket } from 'lucide-react';
+import { BatteryCharging, BellRing, Cloud, Key, LogOut, Plus, Send, Smartphone, Sparkles, Ticket } from 'lucide-react';
 import { toast } from 'sonner';
-import { apiRequest } from '@/api/client';
+import { apiRequest, getApiBase } from '@/api/client';
 import { SortableAiKeyList, type AiKeyItem } from '@/components/SortableAiKeyList';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,7 +19,7 @@ import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useAppContext } from '@/context/AppContext';
 import { isAndroidNative, YktNative } from '@/local/native-bridge';
-import { subscribeWebPush } from '@/services/native';
+import { isNativeApp, subscribeWebPush } from '@/services/native';
 
 const MODE_OPTIONS = [
   { value: 'OFF', label: '关闭' },
@@ -36,7 +36,7 @@ const PROVIDER_OPTIONS = [
 ];
 
 export function SettingsPage() {
-  const { runMode, switchRunMode, publicInfo, refreshMe, logout, setVoiceTtsEnabled } = useAppContext();
+  const { runMode, switchRunMode, triggerLocalDemo, publicInfo, refreshMe, logout, setVoiceTtsEnabled } = useAppContext();
   const navigate = useNavigate();
 
   const [rule, setRule] = useState<CourseRule>({ ...DEFAULT_COURSE_RULE });
@@ -238,57 +238,72 @@ export function SettingsPage() {
         )}
       </header>
 
-      {/* 0. 运行模式与手机后台保活 */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-              {runMode === 'local' ? (
-                <Smartphone className="h-4 w-4 text-[#2563EB]" />
-              ) : (
-                <Cloud className="h-4 w-4 text-[#2563EB]" />
+      {/* 0. 运行模式与手机后台保活（仅原生安卓 App 展示，网页版保持简洁） */}
+      {isNativeApp() && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                {runMode === 'local' ? (
+                  <Smartphone className="h-4 w-4 text-[#2563EB]" />
+                ) : (
+                  <Cloud className="h-4 w-4 text-[#2563EB]" />
+                )}
+                运行模式
+                <Badge variant="primary">
+                  {runMode === 'local' ? '纯手机本地运行（免服务器）' : '云端服务器托管（与网页版一致）'}
+                </Badge>
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                {runMode === 'local'
+                  ? '全部雨课堂监测、AI 推理和作业同步都在本机完成；切换至云端模式登录你的服务器后可与 iPhone / 网页版完全同步。'
+                  : `当前已连接云端后端${getApiBase() ? `（${getApiBase()}）` : ''}；也可随时一键切换回免登录的手机本地模式。`}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {isAndroidNative() && runMode === 'local' && (
+                <>
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    onClick={() => {
+                      triggerLocalDemo();
+                      navigate('/');
+                    }}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[#EA580C]" />
+                    模拟课堂演示
+                  </Button>
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    onClick={() =>
+                      void YktNative.requestBatteryOptimizationExemption().catch(() =>
+                        toast.error('请在系统设置中手动允许忽略电池优化'),
+                      )
+                    }
+                  >
+                    <BatteryCharging className="h-3.5 w-3.5" />
+                    申请电池优化豁免
+                  </Button>
+                </>
               )}
-              运行模式
-              <Badge variant="primary">
-                {runMode === 'local' ? '纯手机本地运行（免服务器）' : '云端服务器托管模式'}
-              </Badge>
-            </h2>
-            <p className="mt-1 text-xs text-slate-500">
-              {runMode === 'local'
-                ? '全部雨课堂监测、AI 推理和作业同步都在本机直接完成；小米/vivo/OPPO 建议允许自启动与后台高耗电。'
-                : '当前连接远程云端后端；如需无服务器单机运行，可随时切换回本机模式。'}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {isAndroidNative() && runMode === 'local' && (
               <Button
-                variant="subtle"
+                variant="secondary"
                 size="sm"
-                onClick={() =>
-                  void YktNative.requestBatteryOptimizationExemption().catch(() =>
-                    toast.error('请在系统设置中手动允许忽略电池优化'),
-                  )
-                }
+                onClick={() => {
+                  const next = runMode === 'local' ? 'cloud' : 'local';
+                  switchRunMode(next);
+                  toast.success(next === 'local' ? '已切换至纯手机本地运行模式' : '已切换至云端服务器模式');
+                  navigate(next === 'cloud' ? '/login' : '/');
+                }}
               >
-                <BatteryCharging className="h-3.5 w-3.5" />
-                申请电池优化豁免
+                切换至{runMode === 'local' ? '云端模式' : '手机本地模式'}
               </Button>
-            )}
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                const next = runMode === 'local' ? 'cloud' : 'local';
-                switchRunMode(next);
-                toast.success(next === 'local' ? '已切换至纯手机本地运行模式' : '已切换至云端服务器模式');
-                navigate(next === 'cloud' ? '/login' : '/');
-              }}
-            >
-              切换至{runMode === 'local' ? '云端模式' : '手机本地模式'}
-            </Button>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* 1. 卡密兑换（仅云端模式显示） */}
       {runMode === 'cloud' && (

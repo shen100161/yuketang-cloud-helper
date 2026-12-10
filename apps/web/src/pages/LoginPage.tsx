@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, Clock, Radio, Server, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock, Radio, Server, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
 import { toast } from 'sonner';
 import { getApiBase, setCustomApiBase } from '@/api/client';
@@ -10,7 +10,7 @@ import { useAppContext } from '@/context/AppContext';
 import { isNativeApp } from '@/services/native';
 
 export function LoginPage() {
-  const { publicInfo, login, register } = useAppContext();
+  const { publicInfo, login, register, switchRunMode, refreshPublicInfo } = useAppContext();
   const navigate = useNavigate();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -19,14 +19,38 @@ export function LoginPage() {
   const [inviteCode, setInviteCode] = useState('');
   const [serverUrl, setServerUrl] = useState(() => getApiBase());
   const [showServerConfig, setShowServerConfig] = useState(() => isNativeApp());
+  const [checkingServer, setCheckingServer] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  async function handleCheckServer() {
+    if (!serverUrl.trim()) {
+      toast.error('请先填写云端服务器地址，例如 http://你的公网IP:8787');
+      return;
+    }
+    setCustomApiBase(serverUrl);
+    setCheckingServer(true);
+    try {
+      const info = await refreshPublicInfo();
+      toast.success(info?.requireInviteCode ? '服务器连接正常（已开启邀请码注册）' : '服务器连接正常');
+    } catch (err) {
+      toast.error(err instanceof Error ? `连接失败：${err.message}` : '无法连接到该服务器');
+    } finally {
+      setCheckingServer(false);
+    }
+  }
+
+  function handleBackToLocal() {
+    switchRunMode('local');
+    toast.success('已切回手机本地独立模式');
+    navigate('/', { replace: true });
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (showServerConfig && serverUrl.trim()) {
       setCustomApiBase(serverUrl);
     } else if (isNativeApp() && !getApiBase()) {
-      toast.error('请先填写云端或局域网后端服务器地址（例如 http://192.168.1.5:8787 或 https://你的域名）');
+      toast.error('请先填写云端或局域网后端服务器地址（例如 http://你的IP:8787 或 https://你的域名）');
       return;
     }
     setLoading(true);
@@ -36,7 +60,7 @@ export function LoginPage() {
         toast.success('欢迎回来');
       } else {
         await register(email, password, inviteCode);
-        toast.success('注册成功，已自动开通 3 天体验期');
+        toast.success('注册成功');
       }
       navigate('/', { replace: true });
     } catch (err) {
@@ -47,7 +71,7 @@ export function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] px-4 py-8 lg:flex lg:items-center lg:justify-center lg:px-10">
+    <div className="min-h-screen bg-[#F8FAFC] px-4 safe-top pb-8 lg:flex lg:items-center lg:justify-center lg:px-10 lg:py-8">
       <div className="mx-auto grid w-full max-w-5xl items-center gap-10 lg:grid-cols-12">
         {/* 左侧：真实产品 UI 预览（遵循 Taste Skill：展示真实可理解的软件运行面，不做空泛口号） */}
         <motion.div
@@ -201,15 +225,15 @@ export function LoginPage() {
                 />
               </div>
 
-              {mode === 'register' && publicInfo?.requireInviteCode && (
+              {mode === 'register' && (publicInfo?.requireInviteCode || (isNativeApp() && !publicInfo)) && (
                 <div>
                   <label htmlFor="auth-invite" className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    邀请码
+                    邀请码{!publicInfo?.requireInviteCode && '（如服务器开启邀请制则必填）'}
                   </label>
                   <input
                     id="auth-invite"
                     type="text"
-                    required
+                    required={Boolean(publicInfo?.requireInviteCode)}
                     value={inviteCode}
                     onChange={(e) => setInviteCode(e.target.value)}
                     placeholder="输入管理员提供的邀请码"
@@ -222,25 +246,53 @@ export function LoginPage() {
                 <div>
                   <label htmlFor="auth-server-url" className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                     <Server className="h-3.5 w-3.5 text-[#2563EB]" />
-                    后端服务器地址
+                    云端服务器地址
                   </label>
-                  <input
-                    id="auth-server-url"
-                    type="url"
-                    value={serverUrl}
-                    onChange={(e) => {
-                      setServerUrl(e.target.value);
-                      setCustomApiBase(e.target.value);
-                    }}
-                    placeholder="如 https://ykt.example.com 或 http://192.168.1.5:8787"
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#2563EB] focus:outline-none"
-                  />
+                  <div className="flex gap-2">
+                    <input
+                      id="auth-server-url"
+                      type="url"
+                      value={serverUrl}
+                      onChange={(e) => {
+                        setServerUrl(e.target.value);
+                        setCustomApiBase(e.target.value);
+                      }}
+                      placeholder="如 http://你的公网IP:8787"
+                      className="h-11 flex-1 rounded-xl border border-slate-200 bg-white px-3.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#2563EB] focus:outline-none"
+                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="h-11 shrink-0 px-3"
+                      disabled={checkingServer}
+                      onClick={() => void handleCheckServer()}
+                    >
+                      {checkingServer ? '检测中...' : '检测连接'}
+                    </Button>
+                  </div>
                 </div>
               )}
 
               <Button type="submit" size="lg" disabled={loading} className="mt-2 w-full">
-                {loading ? '正在提交...' : mode === 'login' ? '立即登录' : '注册并开通 3 天体验'}
+                {loading ? '正在提交...' : mode === 'login' ? '立即登录云端' : '立即注册'}
               </Button>
+
+              {isNativeApp() && (
+                <div className="pt-2 border-t border-slate-100">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="md"
+                    className="w-full"
+                    onClick={handleBackToLocal}
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    <Smartphone className="h-4 w-4 text-[#2563EB]" />
+                    暂不登录，直接切回手机本地模式
+                  </Button>
+                </div>
+              )}
 
               {!isNativeApp() && (
                 <button

@@ -114,6 +114,7 @@ interface AppContextValue {
   register: (email: string, password: string, inviteCode: string) => Promise<void>;
   logout: () => void;
   refreshMe: () => Promise<void>;
+  refreshPublicInfo: () => Promise<PublicSystemInfo | null>;
   loadOverview: () => Promise<void>;
   loadHomeworks: () => Promise<void>;
 }
@@ -347,6 +348,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setUser(res.user);
   }, []);
 
+  const refreshPublicInfo = useCallback(async (): Promise<PublicSystemInfo | null> => {
+    if (getRunMode() === 'local') {
+      setPublicInfo(null);
+      return null;
+    }
+    const pub = await apiRequest<PublicSystemInfo>('/api/system/public', { skipAuth: true });
+    setPublicInfo(pub);
+    return pub;
+  }, []);
+
   const logout = useCallback(() => {
     clearAuthTokens();
     disconnectWs();
@@ -380,6 +391,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         register,
         logout,
         refreshMe,
+        refreshPublicInfo,
         loadOverview,
         loadHomeworks,
       }}
