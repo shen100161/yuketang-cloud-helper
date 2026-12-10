@@ -49,7 +49,7 @@ export const CourseRuleSchema = z.object({
   nearDeadlineMinSec: z.number().int().min(8).max(30).default(10),
   nearDeadlineMaxSec: z.number().int().min(10).max(45).default(15),
   allowRandomOrBlankOnAiFailure: z.boolean().default(false),
-  contextSlidesCount: z.number().int().min(0).max(5).default(3),
+  contextSlidesCount: z.number().int().min(0).max(5).default(2),
   minConfidenceForAuto: z.number().min(0).max(1).default(0.6),
 });
 export type CourseRule = z.infer<typeof CourseRuleSchema>;

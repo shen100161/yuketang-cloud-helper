@@ -46,6 +46,7 @@ interface LocalLessonRunner {
   reconnectTimer?: number;
   slidesByPres: Map<string, LocalSlide[]>;
   questionsById: Map<string, LocalQuestion>;
+  questionBySlideId: Map<string, LocalQuestion>;
   handled: Set<string>;
   claimed: Set<string>;
   pendingTimers: Map<string, number>;
@@ -539,6 +540,7 @@ class LocalMonitorEngine {
       retryCount: 0,
       slidesByPres: new Map(),
       questionsById: new Map(),
+      questionBySlideId: new Map(),
       handled: new Set(),
       claimed: new Set(),
       pendingTimers: new Map(),
@@ -676,6 +678,7 @@ class LocalMonitorEngine {
       for (const s of slides) {
         if (s.problem) {
           runner.questionsById.set(s.problem.id, s.problem);
+          if (s.id) runner.questionBySlideId.set(s.id, s.problem);
           if (s.problem.answered) runner.handled.add(s.problem.id);
         }
       }
@@ -692,10 +695,10 @@ class LocalMonitorEngine {
     presId: string,
     hintDeadlineMs: number | null = null,
   ): Promise<void> {
-    let q = runner.questionsById.get(problemId);
-    if (!q && presId) {
+    let q = runner.questionsById.get(problemId) ?? runner.questionBySlideId.get(problemId);
+    if ((!q || !q.cover) && presId) {
       await this.loadSlides(runner, presId);
-      q = runner.questionsById.get(problemId);
+      q = runner.questionsById.get(problemId) ?? runner.questionBySlideId.get(problemId);
     }
     if (!q || q.answered || runner.handled.has(q.id) || runner.claimed.has(q.id)) return;
 
@@ -711,16 +714,25 @@ class LocalMonitorEngine {
     const deadlineMs =
       q.limitSeconds > 0 && q.sentAtMs > 0 ? q.sentAtMs + Math.round(q.limitSeconds * 1000) : hintDeadlineMs;
 
-    // 收集同堂课前序 N 页 PPT 上下文
+    // 严格跳过历史题目页，仅向前收集纯讲义 PPT 封面（避免连续多题时把上道题喂给 AI 导致答成上一题）
     const slides = runner.slidesByPres.get(q.presentationId) ?? [];
-    const qIdx = slides.findIndex((s) => s.problem?.id === q!.id);
-    const contextCovers =
-      qIdx > 0 && rule.contextSlidesCount > 0
-        ? slides
-            .slice(Math.max(0, qIdx - rule.contextSlidesCount), qIdx)
-            .map((s) => s.cover)
-            .filter((c) => Boolean(c) && c !== q!.cover)
-        : [];
+    const qIdx = slides.findIndex(
+      (s) => s.problem?.id === q!.id || (q!.slideId && s.id === q!.slideId),
+    );
+    const contextCovers: string[] = [];
+    if (qIdx > 0 && rule.contextSlidesCount > 0) {
+      const limit = Math.min(rule.contextSlidesCount, 4);
+      const seen = new Set<string>();
+      if (q.cover) seen.add(q.cover);
+      for (let i = qIdx - 1; i >= 0 && contextCovers.length < limit; i -= 1) {
+        const s = slides[i];
+        if (!s || s.problem) continue;
+        if (!s.cover || seen.has(s.cover)) continue;
+        seen.add(s.cover);
+        contextCovers.push(s.cover);
+      }
+      contextCovers.reverse();
+    }
 
     let aiRes: Awaited<ReturnType<typeof localSolveQuestionWithAi>> | null = null;
     let failReason = '';

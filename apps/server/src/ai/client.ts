@@ -1,7 +1,7 @@
 import { AI_PROVIDER_DEFAULTS, type AiProvider } from '@ykt/shared';
 import { assertSafeExternalUrl } from '../security/ssrf.js';
 import type { YktQuestion } from '../yuketang/types.js';
-import { buildQuestionPrompt, parseAiRawResponse, type ParsedAiAnswer } from './parser.js';
+import { AI_SYSTEM_PROMPT, buildQuestionPrompt, parseAiRawResponse, type ParsedAiAnswer } from './parser.js';
 
 export interface DecryptedAiKey {
   id: string;
@@ -97,7 +97,6 @@ export class MultiProviderAiClient implements AiSolver {
       if (r.status === 'fulfilled') contextImages.push(r.value);
     }
 
-    const allImages = [...contextImages, questionImg.value];
     const prompt = buildQuestionPrompt(input.question, contextImages.length);
 
     let lastError: Error = new Error('所有 AI 密钥均未能返回有效答案');
@@ -107,7 +106,14 @@ export class MultiProviderAiClient implements AiSolver {
 
       const attemptTimeoutMs = Math.min(SINGLE_KEY_TIMEOUT_MS, remainingMs);
       try {
-        const rawText = await this.invokeSingleKey(key, allImages, prompt, input.question.type, attemptTimeoutMs);
+        const rawText = await this.invokeSingleKey(
+          key,
+          contextImages,
+          questionImg.value,
+          prompt,
+          input.question.type,
+          attemptTimeoutMs,
+        );
         const parsed = parseAiRawResponse(input.question, rawText);
         return {
           ...parsed,
@@ -125,7 +131,8 @@ export class MultiProviderAiClient implements AiSolver {
 
   private async invokeSingleKey(
     key: DecryptedAiKey,
-    images: Array<{ mime: string; base64: string }>,
+    contextImages: Array<{ mime: string; base64: string }>,
+    questionImage: { mime: string; base64: string },
     prompt: string,
     questionType: number,
     timeoutMs: number,
@@ -134,9 +141,20 @@ export class MultiProviderAiClient implements AiSolver {
 
     if (key.provider === 'GEMINI') {
       const url = `${base}/models/${encodeURIComponent(key.model)}:generateContent`;
-      const parts: Array<Record<string, unknown>> = images.map((img) => ({
-        inline_data: { mime_type: img.mime, data: img.base64 },
-      }));
+      const parts: Array<Record<string, unknown>> = [];
+      if (contextImages.length > 0) {
+        parts.push({
+          text: '以下是同堂课前序参考讲义（仅作知识点背景参考，严禁回答其中出现的任何旧题或例题）：',
+        });
+        contextImages.forEach((img, idx) => {
+          parts.push({ text: `[前序参考讲义第 ${idx + 1} 页]` });
+          parts.push({ inline_data: { mime_type: img.mime, data: img.base64 } });
+        });
+      }
+      parts.push({
+        text: '================\n【当前待作答题目（唯一需要作答的图片）】请只根据紧接着这一张图片里的题目作答：',
+      });
+      parts.push({ inline_data: { mime_type: questionImage.mime, data: questionImage.base64 } });
       parts.push({ text: prompt });
 
       const res = await fetch(url, {
@@ -146,6 +164,7 @@ export class MultiProviderAiClient implements AiSolver {
           'x-goog-api-key': key.apiKey,
         },
         body: JSON.stringify({
+          system_instruction: { parts: [{ text: AI_SYSTEM_PROMPT }] },
           contents: [{ parts }],
         }),
         redirect: 'manual',
@@ -166,17 +185,38 @@ export class MultiProviderAiClient implements AiSolver {
 
     // DeepSeek / Qwen (ModelScope) / OpenAI 兼容多模态接口
     const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-    const contentParts: Array<Record<string, unknown>> = images.map((img) => ({
+    const contentParts: Array<Record<string, unknown>> = [];
+    if (contextImages.length > 0) {
+      contentParts.push({
+        type: 'text',
+        text: '以下是同堂课前序参考讲义（仅作知识点背景参考，严禁回答其中出现的任何旧题或例题）：',
+      });
+      contextImages.forEach((img, idx) => {
+        contentParts.push({ type: 'text', text: `[前序参考讲义第 ${idx + 1} 页]` });
+        contentParts.push({
+          type: 'image_url',
+          image_url: { url: `data:${img.mime};base64,${img.base64}` },
+        });
+      });
+    }
+    contentParts.push({
+      type: 'text',
+      text: '================\n【当前待作答题目（唯一需要作答的图片）】请只根据紧接着这一张图片里的题目作答：',
+    });
+    contentParts.push({
       type: 'image_url',
-      image_url: { url: `data:${img.mime};base64,${img.base64}` },
-    }));
+      image_url: { url: `data:${questionImage.mime};base64,${questionImage.base64}` },
+    });
     contentParts.push({ type: 'text', text: prompt });
 
     const body: Record<string, unknown> = {
       model: key.model,
       stream: false,
-      max_tokens: questionType === 5 ? 1024 : 256,
-      messages: [{ role: 'user', content: contentParts }],
+      max_tokens: questionType === 5 ? 1024 : 512,
+      messages: [
+        { role: 'system', content: AI_SYSTEM_PROMPT },
+        { role: 'user', content: contentParts },
+      ],
     };
 
     if (key.provider === 'DEEPSEEK') {

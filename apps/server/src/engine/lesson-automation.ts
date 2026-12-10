@@ -210,12 +210,21 @@ export class LessonAutomationEngine {
     );
     if (qIdx <= 0) return [];
 
-    const preceding = slides
-      .slice(Math.max(0, qIdx - count), qIdx)
-      .map((s) => s.cover)
-      .filter((c) => Boolean(c) && c !== question.cover);
+    // 严格跳过所有历史题目页，仅向前收集纯讲义 PPT 封面（避免连发多题时把旧题目喂给 AI 导致答成上一题）
+    const limit = Math.min(count, 4);
+    const seen = new Set<string>();
+    if (question.cover) seen.add(question.cover);
+    const collected: string[] = [];
 
-    return preceding;
+    for (let i = qIdx - 1; i >= 0 && collected.length < limit; i -= 1) {
+      const slide = slides[i];
+      if (!slide || slide.hasProblem || slide.problem) continue;
+      if (!slide.cover || seen.has(slide.cover)) continue;
+      seen.add(slide.cover);
+      collected.push(slide.cover);
+    }
+
+    return collected.reverse();
   }
 
   private async tryTriggerQuestion(rawId: string, presentationId: string): Promise<void> {

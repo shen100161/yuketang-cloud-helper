@@ -52,6 +52,7 @@ export interface LocalQuestion {
   limitSeconds: number;
   sentAtMs: number;
   answered: boolean;
+  bodyText: string;
 }
 
 export interface LocalSlide {
@@ -363,6 +364,7 @@ export async function localFetchPresentation(
           : type === 3
             ? Math.max(1, Math.min(options.length || 1, asNum(prob.pollingCount) ?? 1))
             : Math.max(1, options.length);
+      const bodyText = asStr(prob.body).trim();
       question = {
         id: String(prob.problemId),
         rawId: prob.problemId,
@@ -377,6 +379,7 @@ export async function localFetchPresentation(
         limitSeconds: asNum(prob.limit) ?? 0,
         sentAtMs: asNum(prob.sendTime) ?? 0,
         answered: prob.result !== null && prob.result !== undefined,
+        bodyText,
       };
     }
 

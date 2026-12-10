@@ -6,28 +6,46 @@ export interface ParsedAiAnswer {
   reasoning: string;
 }
 
+export const AI_SYSTEM_PROMPT = [
+  '你是高校课堂随堂测验的精准解题助手。请严格遵守以下规则：',
+  '1. 你【只能作答】明确标记为「【当前待作答题目】」的那一张图片中的题目；严禁回答「前序参考讲义」里的任何例题、旧题或练习题。',
+  '2. 必须先仔细阅读「【当前待作答题目】」图片中的完整题干、公式、图表与每一个选项内容，核对选项字母（如 A/B/C/D）与图片完全一致。',
+  '3. 「前序参考讲义」仅作为背景知识点补充；若讲义内容与当前题目无直接关系，请忽略讲义，完全依据当前题目图片本身与学科知识独立作答，禁止敷衍写“根据前序 PPT 总结”。',
+  '4. reasoning 字段必须先简述【当前题目】的核心题干/考点关键词，再给出一句话严谨推理结论，证明你回答的是当前这一题。',
+].join('\n');
+
 export function buildQuestionPrompt(question: YktQuestion, contextSlidesCount: number): string {
   const ctxNote =
     contextSlidesCount > 0
-      ? `前面附带的 ${contextSlidesCount} 张图片是本堂课前序 PPT 内容，最后一张图片是当前题目页。请结合前序课件知识点准确作答。`
-      : '附带的图片是当前课堂题目页，请仔细阅读题干和选项后作答。';
+      ? `上方已提供 ${contextSlidesCount} 页前序讲义作为可选背景参考，以及最后一张【当前待作答题目】图片。请务必只针对【当前待作答题目】图片中的题目作答。`
+      : '请仔细阅读上方【当前待作答题目】图片中的完整题干与选项内容并准确作答。';
+
+  const bodyHint = question.bodyText?.trim()
+    ? `当前题目接口提取的题干参考（以题目图片为准）：${question.bodyText.trim().slice(0, 400)}`
+    : '';
 
   if (question.type === 5) {
     return [
       ctxNote,
+      bodyHint,
       '这是一道主观简答题。请严格返回 JSON 对象，不要包含 Markdown 代码块之外的多余文字：',
-      '{"answer":"简明准确的答案文本","confidence":0.85,"reasoning":"一句话依据"}',
-    ].join('\n');
+      '{"answer":"简明准确的答案文本","confidence":0.85,"reasoning":"当前题考点与一句话依据"}',
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
   if (question.type === 4) {
     const count = Math.max(1, question.blanksCount);
     return [
       ctxNote,
+      bodyHint,
       `这是一道填空题，共有 ${count} 个空位。请严格返回 JSON 对象：`,
-      '{"blanks":["第1空答案","第2空答案"],"confidence":0.85,"reasoning":"一句话依据"}',
+      '{"blanks":["第1空答案","第2空答案"],"confidence":0.85,"reasoning":"当前题考点与一句话依据"}',
       `blanks 数组长度必须严格等于 ${count}。`,
-    ].join('\n');
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
   const optionsList = question.options.length > 0 ? question.options.join(', ') : 'A, B, C, D';
@@ -40,10 +58,13 @@ export function buildQuestionPrompt(question: YktQuestion, contextSlidesCount: n
 
   return [
     ctxNote,
+    bodyHint,
     `请从候选选项 [${optionsList}] 中选择${countDesc}。`,
     '请严格返回 JSON 对象，不要输出其他无关解释：',
-    '{"choices":["A"],"confidence":0.9,"reasoning":"一句话解题依据"}',
-  ].join('\n');
+    '{"choices":["A"],"confidence":0.9,"reasoning":"当前题考点与一句话解题依据"}',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 function tryParseJsonBlock(raw: string): Record<string, unknown> | null {

@@ -246,4 +246,106 @@ describe('LessonAutomationEngine: full-auto, semi-auto + fallback, manual protec
     expect(pendingCreated).toContain('8002');
     engine.dispose();
   });
+
+  it('excludes previous quiz slides from contextCovers when consecutive questions are unlocked', async () => {
+    const now = Date.now();
+    mock.slides = [
+      { id: 's1', index: 1, cover: `${mock.httpBase}/slides/lecture-1.png` },
+      { id: 's2', index: 2, cover: `${mock.httpBase}/slides/lecture-2.png` },
+      {
+        id: 's3',
+        index: 3,
+        cover: `${mock.httpBase}/slides/quiz-1.png`,
+        problem: {
+          problemId: 9001,
+          problemType: 1,
+          options: [{ key: 'A' }, { key: 'B' }],
+          limit: 60,
+          sendTime: now,
+          result: ['A'],
+        },
+      },
+      {
+        id: 's4',
+        index: 4,
+        cover: `${mock.httpBase}/slides/quiz-2.png`,
+        problem: {
+          problemId: 9002,
+          problemType: 1,
+          options: [{ key: 'A' }, { key: 'B' }],
+          limit: 60,
+          sendTime: now,
+          result: ['B'],
+        },
+      },
+      {
+        id: 's5',
+        index: 5,
+        cover: `${mock.httpBase}/slides/quiz-3.png`,
+        problem: {
+          problemId: 9003,
+          problemType: 1,
+          options: [{ key: 'A' }, { key: 'B' }, { key: 'C' }],
+          limit: 60,
+          sendTime: now,
+          result: null,
+        },
+      },
+    ];
+
+    let capturedContextUrls: string[] = [];
+    const fakeAi: AiSolver = {
+      async solve(input: AiSolveInput): Promise<AiSolveResult> {
+        capturedContextUrls = input.contextCoverUrls;
+        return {
+          payload: { kind: 'choices', choices: ['C'] },
+          confidence: 0.95,
+          reasoning: '本题第3题直接得出 C',
+          provider: 'QWEN',
+          keyName: 'QwenKey',
+          model: 'Qwen/Qwen2.5-VL-72B-Instruct',
+        };
+      },
+      async testKey() {
+        return { ok: true, latencyMs: 10, message: 'ok' };
+      },
+    };
+
+    const access = await gateway.checkInLesson('changjiang.yuketang.cn', 'sess', {
+      id: '300', rawId: 300, classroomId: 'cls-300', courseName: '大学物理',
+    });
+
+    const engine = new LessonAutomationEngine({
+      userId: 'u1',
+      yktAccountId: 'a1',
+      domain: 'changjiang.yuketang.cn',
+      sessionId: 'sess',
+      access,
+      gateway,
+      aiSolver: fakeAi,
+      getRule: async (): Promise<CourseRule> => ({
+        ...DEFAULT_COURSE_RULE,
+        single: 'SEMI_AUTO',
+        contextSlidesCount: 3,
+      }),
+      getAiKeys: async () => [
+        { id: 'k1', name: 'QwenKey', provider: 'QWEN', apiKey: 'sk-test', baseUrl: '', model: 'Qwen/Qwen2.5-VL-72B-Instruct' },
+      ],
+      recordEvent: async () => {},
+      upsertPendingAnswer: async () => 'pending-9003',
+      updatePendingStatus: async () => {},
+      onSessionExpired: async () => {},
+    });
+
+    await engine.handleFrame({ kind: 'hello_snapshot', presentationIds: ['pres-3'], unlockedIds: [] });
+    await engine.handleFrame({ kind: 'question_unlocked', problemId: '9003', presentationId: 'pres-3', limitSeconds: 60 });
+    await new Promise((r) => setTimeout(r, 80));
+
+    // 第3道连续题必须跳过 quiz-1 / quiz-2，仅附带真正的纯讲义 lecture-1 / lecture-2
+    expect(capturedContextUrls).toEqual([
+      `${mock.httpBase}/slides/lecture-1.png`,
+      `${mock.httpBase}/slides/lecture-2.png`,
+    ]);
+    engine.dispose();
+  });
 });

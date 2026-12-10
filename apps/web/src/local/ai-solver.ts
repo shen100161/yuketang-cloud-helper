@@ -11,23 +11,57 @@ export interface LocalAiSolveResult {
   model: string;
 }
 
+const LOCAL_AI_SYSTEM_PROMPT = [
+  '你是高校课堂随堂测验的精准解题助手。请严格遵守以下规则：',
+  '1. 你【只能作答】明确标记为「【当前待作答题目】」的那一张图片中的题目；严禁回答「前序参考讲义」里的任何例题、旧题或练习题。',
+  '2. 必须先仔细阅读「【当前待作答题目】」图片中的完整题干、公式、图表与每一个选项内容，核对选项字母（如 A/B/C/D）与图片完全一致。',
+  '3. 「前序参考讲义」仅作为背景知识点补充；若讲义内容与当前题目无直接关系，请忽略讲义，完全依据当前题目图片本身与学科知识独立作答，禁止敷衍写“根据前序 PPT 总结”。',
+  '4. reasoning 字段必须先简述【当前题目】的核心题干/考点关键词，再给出一句话严谨推理结论，证明你回答的是当前这一题。',
+].join('\n');
+
 function buildPrompt(question: LocalQuestion, contextCount: number): string {
   const ctx =
     contextCount > 0
-      ? `前面附带的 ${contextCount} 张图片是本堂课前序 PPT 内容，最后一张图片是当前题目页。请结合前序课件准确作答。`
-      : '附带图片是当前课堂题目页，请仔细阅读题干和选项后作答。';
+      ? `上方已提供 ${contextCount} 页前序讲义作为可选背景参考，以及最后一张【当前待作答题目】图片。请务必只针对【当前待作答题目】图片中的题目作答。`
+      : '请仔细阅读上方【当前待作答题目】图片中的完整题干与选项内容并准确作答。';
+
+  const bodyHint = question.bodyText?.trim()
+    ? `当前题目接口提取的题干参考（以题目图片为准）：${question.bodyText.trim().slice(0, 400)}`
+    : '';
 
   if (question.type === 5) {
-    return `${ctx}\n这是一道主观简答题。请严格返回 JSON 对象：\n{"answer":"简明准确的答案","confidence":0.85,"reasoning":"一句话依据"}`;
+    return [
+      ctx,
+      bodyHint,
+      '这是一道主观简答题。请严格返回 JSON 对象：',
+      '{"answer":"简明准确的答案","confidence":0.85,"reasoning":"当前题考点与一句话依据"}',
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
   if (question.type === 4) {
     const c = Math.max(1, question.blanksCount);
-    return `${ctx}\n这是一道填空题，共有 ${c} 个空位。请严格返回 JSON 对象：\n{"blanks":["第1空"],"confidence":0.85,"reasoning":"一句话依据"}\nblanks 数组长度必须等于 ${c}。`;
+    return [
+      ctx,
+      bodyHint,
+      `这是一道填空题，共有 ${c} 个空位。请严格返回 JSON 对象：`,
+      '{"blanks":["第1空"],"confidence":0.85,"reasoning":"当前题考点与一句话依据"}',
+      `blanks 数组长度必须等于 ${c}。`,
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
   const opts = question.options.length ? question.options.join(', ') : 'A, B, C, D';
   const desc =
     question.type === 1 ? '恰好 1 个正确选项' : question.type === 3 ? `最多 ${question.maxChoices} 个合理选项` : '所有正确选项';
-  return `${ctx}\n请从 [${opts}] 中选择${desc}。请严格返回 JSON 对象：\n{"choices":["A"],"confidence":0.9,"reasoning":"一句话依据"}`;
+  return [
+    ctx,
+    bodyHint,
+    `请从 [${opts}] 中选择${desc}。请严格返回 JSON 对象：`,
+    '{"choices":["A"],"confidence":0.9,"reasoning":"当前题考点与一句话依据"}',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 function tryJson(raw: string): Record<string, unknown> | null {
@@ -112,7 +146,8 @@ async function downloadImageBase64(url: string): Promise<{ mime: string; base64:
 
 async function invokeKey(
   key: LocalAiKey,
-  images: Array<{ mime: string; base64: string }>,
+  contextImages: Array<{ mime: string; base64: string }>,
+  questionImage: { mime: string; base64: string },
   prompt: string,
   questionType: number,
 ): Promise<string> {
@@ -120,15 +155,29 @@ async function invokeKey(
 
   if (key.provider === 'GEMINI') {
     const url = `${base}/models/${encodeURIComponent(key.model)}:generateContent`;
-    const parts: Array<Record<string, unknown>> = images.map((img) => ({
-      inline_data: { mime_type: img.mime, data: img.base64 },
-    }));
+    const parts: Array<Record<string, unknown>> = [];
+    if (contextImages.length > 0) {
+      parts.push({
+        text: '以下是同堂课前序参考讲义（仅作知识点背景参考，严禁回答其中出现的任何旧题或例题）：',
+      });
+      contextImages.forEach((img, idx) => {
+        parts.push({ text: `[前序参考讲义第 ${idx + 1} 页]` });
+        parts.push({ inline_data: { mime_type: img.mime, data: img.base64 } });
+      });
+    }
+    parts.push({
+      text: '================\n【当前待作答题目（唯一需要作答的图片）】请只根据紧接着这一张图片里的题目作答：',
+    });
+    parts.push({ inline_data: { mime_type: questionImage.mime, data: questionImage.base64 } });
     parts.push({ text: prompt });
     const res = await nativeHttp({
       url,
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key.apiKey },
-      body: JSON.stringify({ contents: [{ parts }] }),
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: LOCAL_AI_SYSTEM_PROMPT }] },
+        contents: [{ parts }],
+      }),
     });
     if (!res.ok) throw new Error(`Gemini 异常（HTTP ${res.status}）`);
     const data = JSON.parse(res.body || '{}') as {
@@ -138,17 +187,38 @@ async function invokeKey(
   }
 
   const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-  const content: Array<Record<string, unknown>> = images.map((img) => ({
+  const content: Array<Record<string, unknown>> = [];
+  if (contextImages.length > 0) {
+    content.push({
+      type: 'text',
+      text: '以下是同堂课前序参考讲义（仅作知识点背景参考，严禁回答其中出现的任何旧题或例题）：',
+    });
+    contextImages.forEach((img, idx) => {
+      content.push({ type: 'text', text: `[前序参考讲义第 ${idx + 1} 页]` });
+      content.push({
+        type: 'image_url',
+        image_url: { url: `data:${img.mime};base64,${img.base64}` },
+      });
+    });
+  }
+  content.push({
+    type: 'text',
+    text: '================\n【当前待作答题目（唯一需要作答的图片）】请只根据紧接着这一张图片里的题目作答：',
+  });
+  content.push({
     type: 'image_url',
-    image_url: { url: `data:${img.mime};base64,${img.base64}` },
-  }));
+    image_url: { url: `data:${questionImage.mime};base64,${questionImage.base64}` },
+  });
   content.push({ type: 'text', text: prompt });
 
   const body: Record<string, unknown> = {
     model: key.model,
     stream: false,
-    max_tokens: questionType === 5 ? 1024 : 256,
-    messages: [{ role: 'user', content }],
+    max_tokens: questionType === 5 ? 1024 : 512,
+    messages: [
+      { role: 'system', content: LOCAL_AI_SYSTEM_PROMPT },
+      { role: 'user', content },
+    ],
   };
   if (key.provider === 'DEEPSEEK') body.thinking = { type: 'disabled' };
   else if (key.provider === 'QWEN') body.chat_template_kwargs = { enable_thinking: false };
@@ -186,13 +256,12 @@ export async function localSolveQuestionWithAi(
   const ctxImgs = ctxRes
     .filter((r): r is PromiseFulfilledResult<{ mime: string; base64: string }> => r.status === 'fulfilled')
     .map((r) => r.value);
-  const allImgs = [...ctxImgs, mainImg.value];
   const prompt = buildPrompt(question, ctxImgs.length);
 
   let lastErr: Error = new Error('所有 AI 密钥均未能作答');
   for (const key of usable) {
     try {
-      const raw = await invokeKey(key, allImgs, prompt, question.type);
+      const raw = await invokeKey(key, ctxImgs, mainImg.value, prompt, question.type);
       const parsed = parseRawAnswer(question, raw);
       return { ...parsed, provider: key.provider, model: key.model };
     } catch (err) {
