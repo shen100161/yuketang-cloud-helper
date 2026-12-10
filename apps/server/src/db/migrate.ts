@@ -152,6 +152,23 @@ const MIGRATION_STATEMENTS = [
   );`,
   `CREATE UNIQUE INDEX IF NOT EXISTS homeworks_account_hw_idx ON homeworks (ykt_account_id, hw_type, hw_id);`,
   `CREATE INDEX IF NOT EXISTS homeworks_user_deadline_idx ON homeworks (user_id, deadline_at);`,
+  `CREATE TABLE IF NOT EXISTS courseware_archives (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    ykt_account_id uuid NOT NULL REFERENCES ykt_accounts(id) ON DELETE CASCADE,
+    classroom_id text NOT NULL DEFAULT '',
+    course_name text NOT NULL,
+    source_type text NOT NULL,
+    source_id text NOT NULL,
+    title text NOT NULL,
+    slide_count integer NOT NULL DEFAULT 0,
+    problem_count integer NOT NULL DEFAULT 0,
+    slides_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+    captured_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  );`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS courseware_archives_account_source_idx ON courseware_archives (ykt_account_id, source_type, source_id);`,
+  `CREATE INDEX IF NOT EXISTS courseware_archives_user_updated_idx ON courseware_archives (user_id, updated_at);`,
 ];
 
 export async function runMigrations(db: AppDb): Promise<void> {

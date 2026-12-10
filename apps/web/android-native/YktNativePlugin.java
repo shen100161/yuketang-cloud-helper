@@ -350,6 +350,52 @@ public class YktNativePlugin extends Plugin {
         });
     }
 
+    @PluginMethod
+    public void savePdfToDownloads(PluginCall call) {
+        String base64 = call.getString("base64");
+        String filename = call.getString("filename", "yuketang_courseware_" + System.currentTimeMillis() + ".pdf");
+        if (base64 == null || base64.isEmpty()) {
+            call.reject("Missing base64 pdf");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                Context ctx = getContext();
+                String savedPath;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
+                    values.put(MediaStore.Downloads.MIME_TYPE, "application/pdf");
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/YuketangHelper");
+                    Uri uri = ctx.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) {
+                        throw new IOException("无法写入下载目录");
+                    }
+                    try (OutputStream out = ctx.getContentResolver().openOutputStream(uri)) {
+                        if (out == null) throw new IOException("无法打开 PDF 输出流");
+                        out.write(bytes);
+                    }
+                    savedPath = "Download/YuketangHelper/" + filename;
+                } else {
+                    java.io.File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    if (dir == null) dir = ctx.getFilesDir();
+                    if (!dir.exists()) dir.mkdirs();
+                    java.io.File file = new java.io.File(dir, filename);
+                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(file)) {
+                        fos.write(bytes);
+                    }
+                    savedPath = file.getAbsolutePath();
+                }
+                JSObject res = new JSObject();
+                res.put("path", savedPath);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : "保存 PDF 失败");
+            }
+        });
+    }
+
     @Override
     protected void handleOnDestroy() {
         for (WebSocket ws : sockets.values()) {

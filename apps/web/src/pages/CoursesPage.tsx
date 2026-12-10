@@ -3,6 +3,7 @@ import { YKT_DOMAINS, getYktDomainLabel, type YktDomainHost } from '@ykt/shared'
 import { Download, KeyRound, QrCode, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiRequest } from '@/api/client';
+import { CoursewareLibrarySection } from '@/components/CoursewareLibrarySection';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
@@ -380,6 +381,9 @@ export function CoursesPage() {
           )}
         </section>
       )}
+
+      {/* 课件库与无损高清 PDF 导出 */}
+      <CoursewareLibrarySection />
 
       {/* Radix Dialog：扫码登录 / 手动 Session 绑定 */}
       <Dialog open={bindOpen} onOpenChange={handleBindDialogChange}>

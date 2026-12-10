@@ -18,6 +18,7 @@ import { NotificationDispatcher } from './engine/notifier.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerClassroomRoutes } from './routes/classroom.js';
+import { registerCoursewareRoutes } from './routes/courseware.js';
 import { DEFAULT_REG_POLICY, type AppContext } from './routes/helpers.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerWsRoute } from './routes/ws.js';
@@ -158,6 +159,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltServ
   registerYktRoutes(app, ctx);
   registerSettingsRoutes(app, ctx);
   registerClassroomRoutes(app, ctx);
+  registerCoursewareRoutes(app, ctx);
   registerAdminRoutes(app, ctx);
   registerWsRoute(app, ctx);
 

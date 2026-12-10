@@ -245,3 +245,43 @@ export const homeworks = pgTable(
     index('homeworks_user_deadline_idx').on(t.userId, t.deadlineAt),
   ],
 );
+
+export interface CoursewareSlideEntry {
+  index: number;
+  cover: string;
+  hasProblem: boolean;
+  problemType?: number;
+}
+
+export const coursewareArchives = pgTable(
+  'courseware_archives',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    yktAccountId: uuid('ykt_account_id')
+      .notNull()
+      .references(() => yktAccounts.id, { onDelete: 'cascade' }),
+    classroomId: text('classroom_id').notNull().default(''),
+    courseName: text('course_name').notNull(),
+    sourceType: text('source_type')
+      .$type<'LESSON_LIVE' | 'LESSON_HISTORY' | 'COURSEWARE_PUSH'>()
+      .notNull(),
+    sourceId: text('source_id').notNull(),
+    title: text('title').notNull(),
+    slideCount: integer('slide_count').notNull().default(0),
+    problemCount: integer('problem_count').notNull().default(0),
+    slidesJson: jsonb('slides_json').$type<CoursewareSlideEntry[]>().notNull().default([]),
+    capturedAt: timestamp('captured_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('courseware_archives_account_source_idx').on(
+      t.yktAccountId,
+      t.sourceType,
+      t.sourceId,
+    ),
+    index('courseware_archives_user_updated_idx').on(t.userId, t.updatedAt),
+  ],
+);

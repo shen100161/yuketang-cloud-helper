@@ -1,5 +1,7 @@
 import { parseDynamicQrCheckInUrl } from '@ykt/shared';
+import http from 'node:http';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildCoursewarePdfBytes } from '../src/yuketang/courseware.js';
 import { YuketangHttpClient } from '../src/yuketang/client.js';
 import { computeHomeworkContentHash, fetchCourseHomeworks } from '../src/yuketang/homework.js';
 import { YktLessonEntryError } from '../src/yuketang/types.js';
@@ -99,5 +101,35 @@ describe('Rain Classroom protocol: 50400 ID compat, 50070 dynamic QR, homework s
       'http://www.yuketang.cn/api/v3/lesson/check-in/dynamic-qr-code?c=1&t=2&s=3&v=2',
     );
     expect(httpUrl.ok).toBe(false);
+  });
+
+  it('compiles lossless HD PDF bytes from PNG slide covers', async () => {
+    // 1x1 有效 PNG 字节
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const imgServer = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      res.end(tinyPng);
+    });
+    await new Promise<void>((resolve) => imgServer.listen(0, '127.0.0.1', resolve));
+    const addr = imgServer.address() as { port: number };
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const result = await buildCoursewarePdfBytes(
+        [
+          { index: 1, cover: `${base}/slide-1.png`, hasProblem: false },
+          { index: 2, cover: `${base}/slide-2.png`, hasProblem: true, problemType: 1 },
+        ],
+        { allowHttpForTests: true },
+      );
+      expect(result.exportedPages).toBe(2);
+      expect(result.skippedPages).toBe(0);
+      expect(Buffer.from(result.pdfBytes.slice(0, 5)).toString('ascii')).toBe('%PDF-');
+    } finally {
+      await new Promise<void>((resolve) => imgServer.close(() => resolve()));
+    }
   });
 });

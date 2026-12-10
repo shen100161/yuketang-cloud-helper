@@ -50,6 +50,7 @@ export interface LessonAutomationDeps {
     resultNote: string,
   ) => Promise<void>;
   onSessionExpired: () => Promise<void>;
+  onPresentationLoaded?: (presentationId: string, slides: YktSlide[]) => Promise<void>;
   now?: () => number;
   random?: () => number;
 }
@@ -192,6 +193,9 @@ export class LessonAutomationEngine {
             this.handled.add(slide.problem.id);
           }
         }
+      }
+      if (slides.length > 0 && this.deps.onPresentationLoaded) {
+        void this.deps.onPresentationLoaded(presentationId, slides).catch(() => {});
       }
       return true;
     } catch (err) {

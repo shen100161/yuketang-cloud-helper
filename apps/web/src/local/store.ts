@@ -53,6 +53,29 @@ export interface LocalHomeworkRecord extends HomeworkItem {
   lastNotifiedHash: string;
 }
 
+export interface LocalCoursewareSlide {
+  index: number;
+  cover: string;
+  hasProblem: boolean;
+  problemType?: number;
+}
+
+export interface LocalCoursewareArchive {
+  id: string;
+  yktAccountId: string;
+  classroomId: string;
+  courseName: string;
+  sourceType: 'LESSON_LIVE' | 'LESSON_HISTORY' | 'COURSEWARE_PUSH';
+  sourceId: string;
+  title: string;
+  slideCount: number;
+  problemCount: number;
+  previewCover: string;
+  slides: LocalCoursewareSlide[];
+  capturedAt: string;
+  updatedAt: string;
+}
+
 export interface LocalState {
   monitorRunning: boolean;
   accounts: LocalYktAccount[];
@@ -64,6 +87,7 @@ export interface LocalState {
   events: LessonEventItem[];
   pendingAnswers: PendingAnswerItem[];
   homeworks: LocalHomeworkRecord[];
+  coursewares: LocalCoursewareArchive[];
 }
 
 const STORAGE_KEY = 'ykt_local_standalone_state_v1';
@@ -79,6 +103,7 @@ const DEFAULT_STATE: LocalState = {
   events: [],
   pendingAnswers: [],
   homeworks: [],
+  coursewares: [],
 };
 
 type StateListener = () => void;
@@ -115,6 +140,7 @@ class LocalStateStore {
         ...this.state,
         events: this.state.events.slice(0, 200),
         pendingAnswers: this.state.pendingAnswers.slice(0, 40),
+        coursewares: this.state.coursewares.slice(0, 60),
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toPersist));
     } catch {

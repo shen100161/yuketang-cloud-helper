@@ -11,6 +11,7 @@ import type { EventBus } from '../bus/event-bus.js';
 import type { AppConfig } from '../config.js';
 import type { AppDb } from '../db/index.js';
 import {
+  coursewareArchives,
   homeworks,
   lessonEvents,
   pendingAnswers,
@@ -493,6 +494,49 @@ export class CloudMonitorManager {
       },
       onSessionExpired: async () => {
         await this.handleAccountSessionExpired(account.userId, account.id, account.displayName);
+      },
+      onPresentationLoaded: async (presentationId, slides) => {
+        const entries = slides
+          .filter((s) => Boolean(s.cover))
+          .map((s) => ({
+            index: s.index,
+            cover: s.cover,
+            hasProblem: s.hasProblem,
+            ...(s.problem ? { problemType: s.problem.type } : {}),
+          }));
+        if (entries.length === 0) return;
+        const problemCount = entries.filter((e) => e.hasProblem).length;
+        const now = new Date();
+        const dateTag = `${now.getMonth() + 1}月${now.getDate()}日`;
+        await this.db
+          .insert(coursewareArchives)
+          .values({
+            userId: account.userId,
+            yktAccountId: account.id,
+            classroomId: lesson.classroomId,
+            courseName: lesson.courseName,
+            sourceType: 'LESSON_LIVE',
+            sourceId: presentationId,
+            title: `${lesson.courseName} · ${dateTag}课堂课件`,
+            slideCount: entries.length,
+            problemCount,
+            slidesJson: entries,
+            capturedAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: [
+              coursewareArchives.yktAccountId,
+              coursewareArchives.sourceType,
+              coursewareArchives.sourceId,
+            ],
+            set: {
+              slideCount: entries.length,
+              problemCount,
+              slidesJson: entries,
+              updatedAt: now,
+            },
+          });
       },
     });
 

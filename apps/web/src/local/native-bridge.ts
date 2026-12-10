@@ -40,6 +40,7 @@ export interface YktNativePluginInterface {
   }>;
   requestBatteryOptimizationExemption(): Promise<void>;
   saveImageToGallery(options: { base64: string; filename?: string }): Promise<{ uri: string }>;
+  savePdfToDownloads(options: { base64: string; filename?: string }): Promise<{ path: string }>;
 
   addListener(
     eventName: 'wsOpen',

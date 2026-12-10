@@ -6,6 +6,7 @@ import {
   type YktDomainHost,
 } from '@ykt/shared';
 import { localTestAiKey } from './ai-solver';
+import { localFetchCourseHistoryCoursewares } from './courseware';
 import { localMonitorEngine } from './local-engine';
 import { localStore, maskLocalSecret, type LocalAiKey } from './store';
 import {
@@ -275,6 +276,65 @@ export async function handleLocalApiRequest<T>(
     const yktAccountId = typeof body.yktAccountId === 'string' ? body.yktAccountId.trim() : undefined;
     const res = await localMonitorEngine.retryNow(yktAccountId || undefined);
     return { ok: true, ...res } as T;
+  }
+
+  if (path === '/api/coursewares' && method === 'GET') {
+    return { items: state.coursewares } as T;
+  }
+
+  if (path === '/api/coursewares/sync' && method === 'POST') {
+    const filterAccountId = typeof body.yktAccountId === 'string' ? body.yktAccountId.trim() : '';
+    const filterClassroomId = typeof body.classroomId === 'string' ? body.classroomId.trim() : '';
+    let syncedCount = 0;
+    let skippedRestricted = 0;
+
+    for (const acc of state.accounts) {
+      if (acc.sessionStatus !== 'VALID') continue;
+      if (filterAccountId && acc.id !== filterAccountId) continue;
+      const accCourses = state.courses.filter(
+        (c) =>
+          c.yktAccountId === acc.id &&
+          (filterClassroomId ? c.classroomId === filterClassroomId : c.selected),
+      );
+      for (const course of accCourses) {
+        try {
+          const res = await localFetchCourseHistoryCoursewares(acc.domain, acc.sessionId, acc.id, course);
+          skippedRestricted += res.skippedRestricted;
+          if (res.items.length > 0) {
+            localStore.update((st) => {
+              const map = new Map(st.coursewares.map((x) => [x.id, x]));
+              for (const item of res.items) {
+                map.set(item.id, item);
+              }
+              st.coursewares = Array.from(map.values())
+                .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+                .slice(0, 60);
+            });
+            syncedCount += res.items.length;
+          }
+        } catch (err) {
+          if (err instanceof LocalSessionExpiredError) {
+            localStore.update((st) => {
+              const target = st.accounts.find((a) => a.id === acc.id);
+              if (target) {
+                target.sessionStatus = 'EXPIRED';
+                target.lastError = '同步历史课件时检测到登录失效';
+              }
+            });
+            break;
+          }
+        }
+      }
+    }
+    return { ok: true, syncedCount, skippedRestricted } as T;
+  }
+
+  const cwDelMatch = path.match(/^\/api\/coursewares\/([^/]+)$/);
+  if (cwDelMatch && method === 'DELETE') {
+    localStore.update((st) => {
+      st.coursewares = st.coursewares.filter((c) => c.id !== cwDelMatch[1]);
+    });
+    return { ok: true } as T;
   }
 
   // ---------- 规则、推送与 BYOK AI 密钥 ----------

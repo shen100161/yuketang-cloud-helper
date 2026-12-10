@@ -705,6 +705,39 @@ class LocalMonitorEngine {
           if (s.problem.answered) runner.handled.add(s.problem.id);
         }
       }
+      // 自动归档已加载的课堂 PPT，课后随时可导出高清 PDF
+      const archiveSlides = slides
+        .filter((s) => Boolean(s.cover))
+        .map((s) => ({
+          index: s.index,
+          cover: s.cover,
+          hasProblem: Boolean(s.problem),
+          ...(s.problem ? { problemType: s.problem.type } : {}),
+        }));
+      if (archiveSlides.length > 0) {
+        const now = new Date();
+        const dateTag = `${now.getMonth() + 1}月${now.getDate()}日`;
+        const archiveId = `cw_${runner.account.id}_LIVE_${presentationId}`;
+        localStore.update((st) => {
+          const existing = st.coursewares.find((c) => c.id === archiveId);
+          const nextItem = {
+            id: archiveId,
+            yktAccountId: runner.account.id,
+            classroomId: runner.lesson.classroomId,
+            courseName: runner.lesson.courseName,
+            sourceType: 'LESSON_LIVE' as const,
+            sourceId: presentationId,
+            title: existing?.title || `${runner.lesson.courseName} · ${dateTag}课堂课件`,
+            slideCount: archiveSlides.length,
+            problemCount: archiveSlides.filter((e) => e.hasProblem).length,
+            previewCover: archiveSlides[0]?.cover ?? '',
+            slides: archiveSlides,
+            capturedAt: existing?.capturedAt || now.toISOString(),
+            updatedAt: now.toISOString(),
+          };
+          st.coursewares = [nextItem, ...st.coursewares.filter((c) => c.id !== archiveId)].slice(0, 60);
+        });
+      }
       return true;
     } catch (err) {
       if (err instanceof LocalSessionExpiredError) this.markAccountExpired(runner.account);
