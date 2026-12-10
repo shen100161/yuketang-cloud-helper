@@ -72,6 +72,7 @@ let manifest = fs.readFileSync(manifestPath, 'utf8');
 
 const permissions = [
   'android.permission.INTERNET',
+  'android.permission.CAMERA',
   'android.permission.WAKE_LOCK',
   'android.permission.FOREGROUND_SERVICE',
   'android.permission.FOREGROUND_SERVICE_DATA_SYNC',

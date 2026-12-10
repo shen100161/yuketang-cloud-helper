@@ -182,6 +182,29 @@ class LocalMonitorEngine {
     localStore.appendEvent('SYSTEM', '已停止手机本地课堂监测');
   }
 
+  async retryNow(accountId?: string): Promise<{ polledAccounts: number }> {
+    for (const k of Array.from(this.entryCooldown.keys())) {
+      if (!accountId || k.startsWith(`${accountId}:`)) {
+        this.entryCooldown.delete(k);
+      }
+    }
+    for (const k of Array.from(this.dynamicQrAlerted.values())) {
+      if (!accountId || k.startsWith(`${accountId}:`)) {
+        this.dynamicQrAlerted.delete(k);
+      }
+    }
+    if (!this.isMonitoring()) {
+      await this.startMonitoring();
+      return { polledAccounts: localStore.get().accounts.filter((a) => a.sessionStatus === 'VALID').length };
+    }
+    await this.tickPoll();
+    return {
+      polledAccounts: localStore
+        .get()
+        .accounts.filter((a) => a.sessionStatus === 'VALID' && (!accountId || a.id === accountId)).length,
+    };
+  }
+
   /** 启动本地模拟课堂与半自动答题卡片，方便零配置体验完整流程 */
   triggerDemoLesson(): void {
     this.demoActive = true;

@@ -44,6 +44,11 @@ export interface YuketangGateway {
     nowMs: number,
     forceStringId?: boolean,
   ): Promise<void>;
+  submitDynamicQrCheckIn?(
+    domain: YktDomainHost,
+    sessionId: string,
+    pathAndQuery: string,
+  ): Promise<{ ok: boolean; status: number; code: number | null; message: string }>;
   fetchJsonRaw(domain: YktDomainHost, sessionId: string, pathAndQuery: string): Promise<Record<string, unknown>>;
   connectLessonWs(
     domain: YktDomainHost,
@@ -416,6 +421,81 @@ export class YuketangHttpClient implements YuketangGateway {
           ws.close(1000, 'caller_closed');
         }
       },
+    };
+  }
+
+  async submitDynamicQrCheckIn(
+    domain: YktDomainHost,
+    sessionId: string,
+    pathAndQuery: string,
+  ): Promise<{ ok: boolean; status: number; code: number | null; message: string }> {
+    const safeDomain = assertYktDomain(domain);
+    const url = this.resolveHttpUrl(safeDomain, pathAndQuery);
+
+    const callMethod = async (method: 'GET' | 'POST') =>
+      fetch(url, {
+        method,
+        headers: {
+          ...this.headers(safeDomain, sessionId, null),
+          ...(method === 'POST' ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
+        },
+        ...(method === 'POST' ? { body: '{}' } : {}),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(Math.min(this.timeoutMs, 8_000)),
+      });
+
+    let res = await callMethod('GET');
+    if (res.status === 405) {
+      res = await callMethod('POST');
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      throw new YktSessionExpiredError();
+    }
+
+    // 若官方接口直接 30x 跳转到课堂学生页，视为核验通过
+    if (res.status >= 300 && res.status < 400) {
+      const loc = (res.headers.get('location') || '').toLowerCase();
+      if (loc.includes('login') || loc.includes('oauth')) {
+        throw new YktSessionExpiredError();
+      }
+      return {
+        ok: true,
+        status: res.status,
+        code: 0,
+        message: '动态二维码已核验跳转，正在接入课堂（最终考勤以雨课堂官方端为准）',
+      };
+    }
+
+    const root = await this.readBoundedJson(res, 16_384);
+    const code = typeof root?.code === 'number' ? root.code : null;
+    const rawMsg = typeof root?.msg === 'string' ? root.msg : '';
+
+    if (
+      code === 401 ||
+      code === 403 ||
+      (code === 50000 && /unauthenticated|未登录|失效|过期/i.test(rawMsg))
+    ) {
+      throw new YktSessionExpiredError();
+    }
+
+    if (res.ok && (code === 0 || root?.success === true)) {
+      return {
+        ok: true,
+        status: res.status,
+        code: 0,
+        message: '动态二维码核验通过，正在接入课堂（最终考勤以雨课堂官方端为准）',
+      };
+    }
+
+    const expiredHint = /expir|timeout|过期|失效|超时/i.test(rawMsg);
+    return {
+      ok: false,
+      status: res.status,
+      code,
+      message: expiredHint
+        ? `动态二维码已过期（代码 ${code ?? res.status}），请对准大屏刷新后的新二维码重试`
+        : `动态二维码未被接受（HTTP ${res.status}${code !== null ? `，代码 ${code}` : ''}），请对准最新二维码重试或改用微信扫一扫`,
     };
   }
 }

@@ -1,8 +1,20 @@
-import type { CourseRule, NotificationPrefs, PushChannelsConfig, YktDomainHost } from '@ykt/shared';
+import {
+  parseDynamicQrCheckInUrl,
+  type CourseRule,
+  type NotificationPrefs,
+  type PushChannelsConfig,
+  type YktDomainHost,
+} from '@ykt/shared';
 import { localTestAiKey } from './ai-solver';
 import { localMonitorEngine } from './local-engine';
 import { localStore, maskLocalSecret, type LocalAiKey } from './store';
-import { localFetchCourses, localFetchUserProfile, type LocalAnswerPayload } from './ykt-protocol';
+import {
+  LocalSessionExpiredError,
+  localFetchCourses,
+  localFetchUserProfile,
+  localSubmitDynamicQrCheckIn,
+  type LocalAnswerPayload,
+} from './ykt-protocol';
 
 /**
  * 纯手机本地模式路由层：
@@ -205,6 +217,64 @@ export async function handleLocalApiRequest<T>(
       }
     });
     return { ok: true, selectedCount: set.size } as T;
+  }
+
+  if (path === '/api/ykt/dynamic-qr-checkin' && method === 'POST') {
+    const qrUrl = String(body.qrUrl ?? '').trim();
+    const yktAccountId = typeof body.yktAccountId === 'string' ? body.yktAccountId.trim() : '';
+    const parsed = parseDynamicQrCheckInUrl(qrUrl);
+    if (!parsed.ok) throw new Error(parsed.error);
+
+    const target = yktAccountId
+      ? state.accounts.find((a) => a.id === yktAccountId)
+      : state.accounts.find((a) => a.domain === parsed.value.domain && a.sessionStatus === 'VALID') ??
+        state.accounts.find((a) => a.domain === parsed.value.domain);
+
+    if (!target) {
+      throw new Error(`未找到站点 ${parsed.value.domain} 的已绑定雨课堂账号，请先在「课程」页绑定`);
+    }
+    if (target.domain !== parsed.value.domain) {
+      throw new Error(`二维码站点（${parsed.value.domain}）与所选账号站点（${target.domain}）不一致`);
+    }
+    if (target.sessionStatus !== 'VALID') {
+      throw new Error('该雨课堂账号登录已失效，请先重新扫码绑定账号');
+    }
+
+    try {
+      const result = await localSubmitDynamicQrCheckIn(
+        parsed.value.domain,
+        target.sessionId,
+        parsed.value.canonicalUrl,
+      );
+      if (result.ok) {
+        localStore.appendEvent('SIGN_IN', `现场动态扫码已核验（${target.displayName}），正在接入课堂`);
+        void localMonitorEngine.retryNow(target.id);
+      }
+      return {
+        ...result,
+        accountId: target.id,
+        accountName: target.displayName,
+        domain: target.domain,
+      } as T;
+    } catch (err) {
+      if (err instanceof LocalSessionExpiredError) {
+        localStore.update((s) => {
+          const item = s.accounts.find((a) => a.id === target.id);
+          if (item) {
+            item.sessionStatus = 'EXPIRED';
+            item.lastError = '动态扫码时检测到雨课堂登录失效';
+          }
+        });
+        throw new Error('雨课堂登录已失效，请重新扫码绑定账号');
+      }
+      throw err;
+    }
+  }
+
+  if (path === '/api/ykt/retry-lessons' && method === 'POST') {
+    const yktAccountId = typeof body.yktAccountId === 'string' ? body.yktAccountId.trim() : undefined;
+    const res = await localMonitorEngine.retryNow(yktAccountId || undefined);
+    return { ok: true, ...res } as T;
   }
 
   // ---------- 规则、推送与 BYOK AI 密钥 ----------

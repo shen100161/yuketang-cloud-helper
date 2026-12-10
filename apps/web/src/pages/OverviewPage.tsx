@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Info,
   Play,
+  QrCode,
   Radio,
   RefreshCw,
   ShieldAlert,
@@ -13,7 +14,9 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { apiRequest } from '@/api/client';
 import { ActivityAreaChart, type ActivityPoint } from '@/components/ActivityChart';
+import { DynamicQrScannerDialog } from '@/components/DynamicQrScannerDialog';
 import { NumberTicker } from '@/components/magic/NumberTicker';
 import { PendingAnswerCard } from '@/components/PendingAnswerCard';
 import { Badge } from '@/components/ui/badge';
@@ -39,6 +42,26 @@ export function OverviewPage() {
   } = useAppContext();
   const navigate = useNavigate();
   const [refreshing, setRefreshing] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [retryingQr, setRetryingQr] = useState(false);
+
+  const recentDynamicQrEvent = useMemo(() => {
+    const cutoff = Date.now() - 15 * 60 * 1000;
+    return recentEvents.find((ev) => ev.kind === 'DYNAMIC_QR' && Date.parse(ev.createdAt) >= cutoff) ?? null;
+  }, [recentEvents]);
+
+  async function handleQuickReconnect() {
+    setRetryingQr(true);
+    try {
+      await apiRequest('/api/ykt/retry-lessons', { method: 'POST', body: {} });
+      toast.success('已立即触发课堂重连');
+      await loadOverview();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '重连失败');
+    } finally {
+      setRetryingQr(false);
+    }
+  }
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -114,12 +137,47 @@ export function OverviewPage() {
             </p>
           </FloatingPopover>
 
+          <Button variant="secondary" size="sm" type="button" onClick={() => setQrOpen(true)}>
+            <QrCode className="h-3.5 w-3.5 text-[#2563EB]" />
+            扫码签到
+          </Button>
+
           <Button variant="secondary" size="sm" type="button" onClick={handleRefresh}>
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             刷新
           </Button>
         </div>
       </header>
+
+      {recentDynamicQrEvent && (
+        <section className="rounded-2xl border border-orange-200 bg-orange-50/90 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#EA580C]" />
+              <div>
+                <div className="text-xs font-bold text-[#9A3412]">检测到课堂开启动态二维码签到（50070）</div>
+                <p className="mt-0.5 text-xs text-[#C2410C]">{recentDynamicQrEvent.summary}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" size="sm" type="button" onClick={() => setQrOpen(true)}>
+                <QrCode className="h-3.5 w-3.5" />
+                立即扫大屏动态码
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                type="button"
+                disabled={retryingQr}
+                onClick={() => void handleQuickReconnect()}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${retryingQr ? 'animate-spin' : ''}`} />
+                已用官方端扫码，立即重连
+              </Button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {publicInfo?.announcement && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-[#1D4ED8]">
@@ -301,6 +359,14 @@ export function OverviewPage() {
           </ul>
         )}
       </section>
+
+      <DynamicQrScannerDialog
+        open={qrOpen}
+        onOpenChange={setQrOpen}
+        onSuccess={() => {
+          void loadOverview();
+        }}
+      />
     </div>
   );
 }

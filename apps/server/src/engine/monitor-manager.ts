@@ -149,6 +149,40 @@ export class CloudMonitorManager {
     }
   }
 
+  async triggerAccountPollNow(userId: string, yktAccountId?: string): Promise<{ polledAccounts: number }> {
+    const [userRows, accounts] = await Promise.all([
+      this.db.select().from(users).where(eq(users.id, userId)).limit(1),
+      this.db
+        .select()
+        .from(yktAccounts)
+        .where(
+          yktAccountId
+            ? and(eq(yktAccounts.userId, userId), eq(yktAccounts.id, yktAccountId))
+            : and(eq(yktAccounts.userId, userId), eq(yktAccounts.sessionStatus, 'VALID')),
+        ),
+    ]);
+
+    const maxConcurrent = userRows[0]?.maxConcurrentLessons ?? 2;
+    let polled = 0;
+    for (const acc of accounts) {
+      if (acc.sessionStatus !== 'VALID') continue;
+      // 清除该账号所有课堂入课冷却与动态码去重标记，立刻重连
+      for (const k of Array.from(this.entryCooldownUntil.keys())) {
+        if (k.startsWith(`${acc.id}:`)) this.entryCooldownUntil.delete(k);
+      }
+      for (const k of Array.from(this.dynamicQrAlerted.values())) {
+        if (k.startsWith(`${acc.id}:`)) this.dynamicQrAlerted.delete(k);
+      }
+      try {
+        await this.pollSingleAccount(acc, maxConcurrent);
+        polled += 1;
+      } catch {
+        // 单个账号失败不影响其它账号
+      }
+    }
+    return { polledAccounts: polled };
+  }
+
   async confirmPendingAnswer(
     userId: string,
     yktAccountId: string,

@@ -1,3 +1,4 @@
+import { parseDynamicQrCheckInUrl } from '@ykt/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { YuketangHttpClient } from '../src/yuketang/client.js';
 import { computeHomeworkContentHash, fetchCourseHomeworks } from '../src/yuketang/homework.js';
@@ -74,5 +75,29 @@ describe('Rain Classroom protocol: 50400 ID compat, 50070 dynamic QR, homework s
     const hashA = computeHomeworkContentHash(items[0]!);
     const hashB = computeHomeworkContentHash({ ...items[0]!, title: '第一章课后作业（延期）' });
     expect(hashA).not.toBe(hashB);
+  });
+
+  it('strictly validates official Yuketang dynamic QR check-in URLs and rejects foreign hosts', () => {
+    const valid = parseDynamicQrCheckInUrl(
+      'https://www.yuketang.cn/api/v3/lesson/check-in/dynamic-qr-code?c=DEMO_CODE&t=1796890707244&s=DEMO_SIG&v=2',
+    );
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.value.domain).toBe('www.yuketang.cn');
+      expect(valid.value.timestampMs).toBe(1796890707244);
+    }
+
+    const evilHost = parseDynamicQrCheckInUrl(
+      'https://evil.example.com/api/v3/lesson/check-in/dynamic-qr-code?c=1&t=2&s=3&v=2',
+    );
+    expect(evilHost.ok).toBe(false);
+
+    const wrongPath = parseDynamicQrCheckInUrl('https://www.yuketang.cn/other/path?c=1&t=2&s=3');
+    expect(wrongPath.ok).toBe(false);
+
+    const httpUrl = parseDynamicQrCheckInUrl(
+      'http://www.yuketang.cn/api/v3/lesson/check-in/dynamic-qr-code?c=1&t=2&s=3&v=2',
+    );
+    expect(httpUrl.ok).toBe(false);
   });
 });

@@ -1,9 +1,9 @@
-import { CourseRuleSchema, YktDomainSchema } from '@ykt/shared';
+import { CourseRuleSchema, parseDynamicQrCheckInUrl, YktDomainSchema, type YktDomainHost } from '@ykt/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { yktAccounts, yktCourses } from '../db/schema.js';
-import type { YktUserProfile } from '../yuketang/types.js';
+import { YktSessionExpiredError, type YktUserProfile } from '../yuketang/types.js';
 import { createAuthGuards, getRegistrationPolicy, type AppContext } from './helpers.js';
 
 export async function bindOrUpdateYktAccount(
@@ -312,5 +312,93 @@ export function registerYktRoutes(app: FastifyInstance, ctx: AppContext): void {
       .where(eq(yktCourses.id, courseId));
 
     return { ok: true };
+  });
+
+  app.post('/api/ykt/dynamic-qr-checkin', { preHandler: requireAuth }, async (req, reply) => {
+    const parsedBody = z
+      .object({
+        qrUrl: z.string().trim().min(10).max(2048),
+        yktAccountId: z.string().trim().optional(),
+      })
+      .safeParse(req.body);
+    if (!parsedBody.success) {
+      return reply.code(400).send({ error: '请提供有效的动态二维码链接' });
+    }
+
+    const parsedUrl = parseDynamicQrCheckInUrl(parsedBody.data.qrUrl);
+    if (!parsedUrl.ok) {
+      return reply.code(400).send({ error: parsedUrl.error });
+    }
+
+    const accounts = await ctx.db
+      .select()
+      .from(yktAccounts)
+      .where(eq(yktAccounts.userId, req.authUser!.id))
+      .orderBy(asc(yktAccounts.createdAt));
+
+    const targetAccount = parsedBody.data.yktAccountId
+      ? accounts.find((a) => a.id === parsedBody.data.yktAccountId)
+      : accounts.find((a) => a.domain === parsedUrl.value.domain && a.sessionStatus === 'VALID') ??
+        accounts.find((a) => a.domain === parsedUrl.value.domain);
+
+    if (!targetAccount) {
+      return reply.code(404).send({
+        error: `未找到对应站点（${parsedUrl.value.domain}）的雨课堂账号，请先在「课程」页绑定该站点账号`,
+      });
+    }
+    if (targetAccount.domain !== parsedUrl.value.domain) {
+      return reply.code(400).send({
+        error: `二维码站点（${parsedUrl.value.domain}）与所选账号站点（${targetAccount.domain}）不一致`,
+      });
+    }
+    if (targetAccount.sessionStatus !== 'VALID') {
+      return reply.code(400).send({ error: '该雨课堂账号登录已失效，请先重新扫码绑定账号' });
+    }
+
+    let sessionId: string;
+    try {
+      sessionId = ctx.secretBox.decrypt(targetAccount.sessionEncrypted);
+    } catch {
+      return reply.code(500).send({ error: '雨课堂会话凭据解密失败，请重新绑定账号' });
+    }
+
+    try {
+      const result = await ctx.yktClient.submitDynamicQrCheckIn(
+        parsedUrl.value.domain as YktDomainHost,
+        sessionId,
+        parsedUrl.value.pathAndQuery,
+      );
+      if (result.ok) {
+        void ctx.monitor.triggerAccountPollNow(req.authUser!.id, targetAccount.id);
+      }
+      return {
+        ...result,
+        accountId: targetAccount.id,
+        accountName: targetAccount.displayName,
+        domain: targetAccount.domain,
+      };
+    } catch (err) {
+      if (err instanceof YktSessionExpiredError) {
+        await ctx.db
+          .update(yktAccounts)
+          .set({ sessionStatus: 'EXPIRED', lastError: '动态扫码时检测到雨课堂登录失效', updatedAt: new Date() })
+          .where(eq(yktAccounts.id, targetAccount.id));
+        return reply.code(401).send({ error: '雨课堂登录已失效，请重新扫码绑定账号' });
+      }
+      return reply.code(502).send({
+        error: err instanceof Error ? err.message : '提交动态二维码签到请求失败',
+      });
+    }
+  });
+
+  app.post('/api/ykt/retry-lessons', { preHandler: requireAuth }, async (req) => {
+    const parsedBody = z
+      .object({
+        yktAccountId: z.string().trim().optional(),
+      })
+      .safeParse(req.body ?? {});
+    const yktAccountId = parsedBody.success ? parsedBody.data.yktAccountId : undefined;
+    const res = await ctx.monitor.triggerAccountPollNow(req.authUser!.id, yktAccountId);
+    return { ok: true, ...res };
   });
 }
